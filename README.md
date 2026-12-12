@@ -9,7 +9,7 @@ reliably that works**. German and English files and reports, amounts in EUR, USD
 
 [![A generated report: KPI tiles, net sales per region and per month, a bar and a line chart – every number is a formula](docs/report-preview.webp)](https://alexfuchsbln.github.io/excel-mcp-showcase/watch.html?lang=en)
 
-**Video of a real session, 31 seconds:** [watch](https://alexfuchsbln.github.io/excel-mcp-showcase/watch.html?lang=en) (session in German, waits sped up)<br>
+**Video of a real session, 34 seconds:** [watch](https://alexfuchsbln.github.io/excel-mcp-showcase/watch.html?lang=en) (waits sped up)<br>
 **To read in the browser, English and German:** [Handbook with all measurements](https://alexfuchsbln.github.io/excel-mcp-showcase/handbook.html?lang=en)
 
 <sub>The picture: a report built from an American CSV export with made-up data. All 44 formulas recalculated by LibreOffice and compared with SQL.</sub>

@@ -9,4 +9,5 @@
 - Measured values come unchanged from `evals/measurement.json`; tests compare the handbook and `README.md` with it.
 - New tool or rule → update the handbook in the same commit.
 - Under every page, in `README.md` and `LICENSE`: "© 2026 Alexander Fuchs · Alle Rechte vorbehalten".
-- The video is a real session with made-up data, waits sped up, the user name in the path blurred.
+- The video is a real session with made-up data, waits sped up, the user name in the path blurred. One recording per language:
+  `session.mp4` (German) and `session-en.mp4`, switched with the page.

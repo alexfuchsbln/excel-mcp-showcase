@@ -33,6 +33,13 @@ def test_every_text_has_english(name):
     assert sorted(en.keys() - keys) == [], "unused English texts"
 
 
+def test_video_in_both_languages():
+    video = re.search(r"<video[^>]*>", read("docs/watch.html")).group(0)
+    paths = dict(re.findall(r'([\w-]*(?:src|poster))="([^"]+)"', video))
+    assert set(paths) == {"src", "poster", "data-en-src", "data-en-poster"}
+    assert len(set(paths.values())) == 4 and all((ROOT / "docs" / p).exists() for p in paths.values())
+
+
 @pytest.mark.parametrize("name", [*PAGES, "README.md", "LICENSE"])
 def test_rights_notice(name):
     assert "© 2026 Alexander Fuchs · Alle Rechte vorbehalten" in read(name)
