@@ -1,6 +1,8 @@
 """Only a human in the terminal who types "yes" changes approved folders."""
+import fnmatch
 import json
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -99,3 +101,35 @@ def test_build_refuses_foreign_spec(tmp_path, monkeypatch, capsys):
     assert "not created by excel-mcp" in capsys.readouterr().err
     log = [json.loads(line) for line in (access.HOME / "excel-mcp.log").read_text().splitlines()]
     assert log[-1]["tool"] == "build" and not log[-1]["ok"]
+
+
+# ------------------------------------------------------------------ .claude/settings.json
+SETTINGS = json.loads((Path(__file__).parent.parent / ".claude" / "settings.json").read_text(encoding="utf-8"))["permissions"]
+
+
+def denied(command: str) -> bool:
+    """Would Claude Code refuse the shell command? * stands for any text, as in its Bash rules."""
+    rules = [r.removeprefix("Bash(").removesuffix(")") for r in SETTINGS["deny"] if r.startswith("Bash(")]
+    return any(fnmatch.fnmatchcase(command, rule) for rule in rules)
+
+
+@pytest.mark.parametrize("command", [
+    "excel-mcp approve ~/x", ".venv/bin/excel-mcp revoke ~/x", "python -m excel_mcp.cli approve ~/x",
+    "script -q /dev/null excel-mcp approve ~/x",  # faked terminal
+    "python -c 'from excel_mcp.access import add_root; add_root(p)'", "python -c 'from excel_mcp import access; access.remove_root(p)'",
+    "python -c 'from excel_mcp import access; access._save([p])'",
+    "cat ~/.config/excel-mcp/config.json", "cd ~/.config && rm excel-mcp/config.json",
+])
+def test_claude_code_must_not_change_approvals(command):
+    assert denied(command)
+
+
+@pytest.mark.parametrize("command", ["excel-mcp approvals", "excel-mcp build x.yaml", "pytest -q", "grep -rn on_save src"])
+def test_everyday_commands_stay_possible(command):
+    assert not denied(command)
+
+
+def test_config_folder_and_bypass_mode_are_closed():
+    assert {"Read(~/.config/excel-mcp/**)", "Edit(~/.config/excel-mcp/**)"} <= set(SETTINGS["deny"])
+    assert SETTINGS["disableBypassPermissionsMode"] == "disable"
+    assert "allow" not in SETTINGS
