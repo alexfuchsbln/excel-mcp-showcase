@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="title">excel-mcp Video</title>
+<link rel="stylesheet" href="page.css">
+<style>
+  /* The whole picture fits on the screen together with the way back */
+  video { display: block; width: 100%; max-height: 68vh; margin: 24px 0 16px; background: #1b1b1d; border-radius: 6px; }
+</style>
+</head>
+<body>
+<!-- Player for the video. The README on GitHub links here, not to the .mp4: a bare video file has no way back. -->
+<div class="page">
+
+<header id="top">
+  <div class="title-row">
+    <h1>excel-mcp</h1>
+    <div class="lang" role="group" aria-label="Sprache" data-i18n-aria="lang">
+      <button type="button" data-lang="de" aria-pressed="true">DE</button><button type="button" data-lang="en" aria-pressed="false">EN</button>
+    </div>
+  </div>
+  <p class="version" data-i18n="version">Video einer echten Sitzung · 31 Sekunden · ohne Ton</p>
+  <nav aria-label="Seiten" data-i18n-aria="nav">
+    <a href="https://github.com/alexfuchsbln/excel-mcp-showcase" data-i18n="nav.back">← Zurück zu GitHub</a><a href="handbook.html" data-i18n="nav.handbook">Handbuch</a>
+  </nav>
+</header>
+
+<main>
+  <video controls playsinline preload="metadata" poster="video/session.webp" src="video/session.mp4" aria-label="Claude führt zwei Excel-Dateien zu einem Report zusammen und prüft jede Formel" data-i18n-aria="player"></video>
+  <p class="text" data-i18n="text">Ein Satz als Auftrag: Claude führt Umsatzplanung und Kostenplan zusammen, baut den Report „Deckungsbeitrag 2027“ und lässt alle 97 Formeln nachrechnen. Daten frei erfunden, Wartezeiten gerafft, Benutzername im Pfad unkenntlich gemacht.</p>
+</main>
+
+<footer data-i18n="rights">© 2026 Alexander Fuchs · Alle Rechte vorbehalten</footer>
+</div>
+
+<script type="application/json" id="i18n-en">
+{
+ "title": "excel-mcp video",
+ "lang": "Language",
+ "nav": "Pages",
+ "version": "Video of a real session · 31 seconds · no sound",
+ "nav.back": "← Back to GitHub",
+ "nav.handbook": "Handbook",
+ "player": "Claude combines two Excel files into a report and checks every formula",
+ "text": "One sentence as the request (in German): Claude combines the revenue plan and the cost plan, builds the report “Deckungsbeitrag 2027” (contribution margin 2027) and has all 97 formulas recalculated. Data made up, waits sped up, the user name in the path blurred.",
+ "rights": "© 2026 Alexander Fuchs · All rights reserved"
+}
+</script>
+<script src="page.js"></script>
+</body>
+</html>

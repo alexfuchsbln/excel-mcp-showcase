@@ -1,0 +1,20 @@
+{
+  "name": "minimal",
+  "font": "Arial",
+  "font_size": 10,
+  "header_bg": "F2F2F2",
+  "header_fg": "222222",
+  "band_bg": "FAFAFA",
+  "border": "DDDDDD",
+  "title_fg": "222222",
+  "kpi_bg": "FAFAFA",
+  "table_style": "TableStyleLight1",
+  "accents": [
+    "444444",
+    "888888",
+    "BBBBBB",
+    "0F766E",
+    "B45309",
+    "6D28D9"
+  ]
+}

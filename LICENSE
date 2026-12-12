@@ -1,0 +1,23 @@
+© 2026 Alexander Fuchs · Alle Rechte vorbehalten
+
+Dieses Repository wird ausschließlich zur Ansicht zur Verfügung gestellt. Es wird keine Lizenz erteilt: Der Code und die Dokumentation dürfen ohne vorherige schriftliche Zustimmung von Alexander Fuchs weder
+genutzt, kopiert, verändert, weitergegeben noch veröffentlicht werden – auch nicht in Teilen.
+
+Erlaubt ist allein, das Repository zur Bewertung zu klonen, lokal zu installieren und auszuführen (etwa die Tests),
+solange daraus keine Weitergabe, Veröffentlichung oder sonstige Nutzung folgt.
+
+Ausgenommen sind Bestandteile Dritter unter ihren eigenen Lizenzen: die Python-Abhängigkeiten (siehe jeweiliges Paket) und
+die Schriften in docs/fonts/ (SIL Open Font License, OFL – Lizenztexte daneben).
+
+---
+
+© 2026 Alexander Fuchs · All rights reserved
+
+This repository is made available for viewing only. No licence is granted: the code and documentation may not be used, copied, modified, distributed or published, in whole or in part, without the prior
+written consent of Alexander Fuchs.
+
+The only permission granted is to clone, install and run the repository locally for the purpose of evaluating it (for
+example, running the tests), provided this does not lead to any distribution, publication or other use.
+
+Third-party components remain under their own licences: the Python dependencies (see each package) and the fonts in
+docs/fonts/ (SIL Open Font License, OFL – licence texts alongside).

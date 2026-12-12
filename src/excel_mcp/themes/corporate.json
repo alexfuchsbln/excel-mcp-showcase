@@ -1,0 +1,20 @@
+{
+  "name": "corporate",
+  "font": "Calibri",
+  "font_size": 11,
+  "header_bg": "1F3A5F",
+  "header_fg": "FFFFFF",
+  "band_bg": "EEF3F8",
+  "border": "C9D4E0",
+  "title_fg": "1F3A5F",
+  "kpi_bg": "F4F7FB",
+  "table_style": "TableStyleMedium2",
+  "accents": [
+    "1F3A5F",
+    "3E7CB1",
+    "81A4CD",
+    "F2A541",
+    "D1495B",
+    "6C8EAD"
+  ]
+}

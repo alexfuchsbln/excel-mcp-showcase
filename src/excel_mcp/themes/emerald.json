@@ -1,0 +1,20 @@
+{
+  "name": "emerald",
+  "font": "Calibri",
+  "font_size": 11,
+  "header_bg": "0B4F45",
+  "header_fg": "FFFFFF",
+  "band_bg": "EAF5F2",
+  "border": "BFDDD5",
+  "title_fg": "0B4F45",
+  "kpi_bg": "F1F8F6",
+  "table_style": "TableStyleMedium4",
+  "accents": [
+    "0B4F45",
+    "149E85",
+    "7CC6B5",
+    "E0A43A",
+    "C0504D",
+    "5B7DB1"
+  ]
+}

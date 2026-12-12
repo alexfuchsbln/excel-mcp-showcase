@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20  # otherwise up to 6 h, e.g. if apt hangs; a run takes under 8 min
+    strategy:
+      matrix:
+        python: ["3.11", "3.14"]  # oldest supported and newest version
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: LibreOffice for recalculation, PDF and preview (Carlito measures like Calibri)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-calc-nogui fonts-crosextra-carlito
+      - run: pip install -e ".[dev]"
+      - run: ruff check src tests scripts evals
+      - run: pytest -q
+      - name: Licence gate
+        run: python scripts/check_licenses.py

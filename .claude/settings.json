@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(*excel-mcp*approve*)",
+      "Bash(*excel-mcp*revoke*)",
+      "Bash(*excel_mcp*approve*)",
+      "Bash(*excel_mcp*revoke*)",
+      "Bash(*add_root*)",
+      "Bash(*remove_root*)",
+      "Bash(*_save*)",
+      "Bash(*config/excel-mcp*)",
+      "Bash(*excel-mcp/config.json*)",
+      "Read(~/.config/excel-mcp/**)",
+      "Edit(~/.config/excel-mcp/**)"
+    ]
+  }
+}

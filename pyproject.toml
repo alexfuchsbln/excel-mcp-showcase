@@ -1,0 +1,44 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "excel-report-mcp"
+version = "0.1.0"
+description = "MCP server that lets an AI CLI combine Excel files into styled reports"
+readme = "README.md"
+license = "LicenseRef-Proprietary"
+classifiers = ["Private :: Do Not Upload"]
+requires-python = ">=3.11"
+dependencies = [
+  "duckdb>=2.0,<2.1",  # the SQL lock-down depends on this version's behaviour (attack tests)
+  "mcp>=2.3,<3",
+  "openpyxl>=3.1.5",
+  "pandas>=2.2",
+  "pydantic>=2",
+  "pypdfium2==5.15.2",  # licence reviewed in the gate as an exception for exactly this version
+  "python-calamine>=0.4",
+  "pyyaml>=6",
+  "xlsxwriter>=3.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff", "packaging"]
+
+[project.scripts]
+excel-mcp = "excel_mcp.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/excel_mcp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]
+filterwarnings = ["ignore::UserWarning:openpyxl"]
+
+[tool.ruff]
+line-length = 140
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "W"]

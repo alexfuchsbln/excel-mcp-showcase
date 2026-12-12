@@ -1,0 +1,154 @@
+/* Shared style for all pages in docs/ (light/dark, from 360 px) */
+/* Fonts live in the repo (docs/fonts/, OFL licence) – the page loads nothing from other servers */
+@font-face { font-family: 'Barlow'; font-weight: 400; font-display: swap; src: url(fonts/barlow-400.woff2) format('woff2'); }
+@font-face { font-family: 'Barlow'; font-weight: 500; font-display: swap; src: url(fonts/barlow-500.woff2) format('woff2'); }
+@font-face { font-family: 'Barlow'; font-weight: 600; font-display: swap; src: url(fonts/barlow-600.woff2) format('woff2'); }
+@font-face { font-family: 'Barlow Semi Condensed'; font-weight: 500; font-display: swap; src: url(fonts/barlow-semi-condensed-500.woff2) format('woff2'); }
+@font-face { font-family: 'Barlow Semi Condensed'; font-weight: 600; font-display: swap; src: url(fonts/barlow-semi-condensed-600.woff2) format('woff2'); }
+@font-face { font-family: 'Barlow Semi Condensed'; font-weight: 700; font-display: swap; src: url(fonts/barlow-semi-condensed-700.woff2) format('woff2'); }
+@font-face { font-family: 'JetBrains Mono'; font-weight: 400 500; font-display: swap; src: url(fonts/jetbrains-mono.woff2) format('woff2'); }
+/* Status colours like the Excel cell styles "Good" (done) and "Neutral" (in progress); planned = grey */
+:root {
+  --bg: #e9ecef; --sheet: #ffffff; --ink: #18202b; --muted: #586374; --line: #d2d7de; --link: #2b5fb4;
+  --grid: #e1e4e8; --head: #f3f4f6; --select: #217346;
+  --done: #006100; --done-bg: #c6efce; --active: #9c5700; --active-bg: #ffeb9c; --planned: #5f6672; --planned-bg: #eceef1;
+  --display: "Barlow Semi Condensed", "Arial Narrow", sans-serif;
+  --text: "Barlow", -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #16181c; --sheet: #1f2329; --ink: #e4e7eb; --muted: #9aa3b0; --line: #333941; --link: #84aef0;
+    --grid: #2c3138; --head: #262b32; --select: #4cc38a;
+    --done: #9ee6b0; --done-bg: #1f4a2b; --active: #ffd98a; --active-bg: #4d3d12; --planned: #a7afbd; --planned-bg: #2a2f36;
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.55 var(--text); }
+a { color: var(--link); }
+a:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+
+.page { max-width: 1080px; margin: 0 auto; padding: 0 16px; }
+.text { max-width: 68ch; }
+
+/* Header */
+header { padding: 48px 0 8px; }
+.title-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+h1 { font: 700 clamp(2.4rem, 6vw, 3.6rem)/1 var(--display); letter-spacing: -0.01em; margin: 0; }
+.version { margin: 8px 0 0; font: 500 0.95rem var(--display); color: var(--muted); }
+.lead { font-size: 1.15rem; color: var(--muted); margin: 12px 0 0; max-width: 60ch; }
+nav { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 28px 0 0; padding: 12px 0; border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line); font-weight: 500; }
+nav a { text-decoration: none; color: var(--ink); }
+nav a:hover { color: var(--link); }
+
+section { padding: 56px 0 8px; }
+h2 { font: 600 1.9rem/1.15 var(--display); margin: 0 0 6px; }
+h2 + .text { color: var(--muted); margin-top: 0; }
+h3 { font: 600 1.25rem/1.2 var(--display); margin: 32px 0 8px; }
+code { font: 0.86em var(--mono); background: var(--head); padding: 1px 5px; border-radius: 3px; }
+pre { margin: 12px 0; background: var(--sheet); border: 1px solid var(--line); padding: 12px 14px; border-radius: 4px;
+      overflow-x: auto; font: 0.82rem/1.6 var(--mono); }
+pre code { background: none; padding: 0; font-size: inherit; }
+pre span { color: var(--muted); }
+
+/* ---------- Dashboard as a worksheet ---------- */
+.workbook { margin-top: 24px; background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.formula-bar { display: flex; align-items: stretch; border-bottom: 1px solid var(--line); font: 0.85rem var(--mono); }
+.formula-bar span { padding: 6px 10px; }
+.name-box { min-width: 56px; border-right: 1px solid var(--line); text-align: center; }
+.fx { color: var(--muted); font-style: italic; border-right: 1px solid var(--line); }
+.formula { overflow-wrap: anywhere; }
+.cells { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 0.95rem; }
+.cells th, .cells td { border: 1px solid var(--grid); padding: 6px 10px; text-align: left; vertical-align: top; }
+.cells thead th, .cells .row-no { background: var(--head); color: var(--muted); font: 500 0.75rem var(--mono); text-align: center; }
+.cells .corner { width: 36px; }
+.cells .col-a { width: 88px; } .cells .col-c { width: 128px; }
+.cells .header-row th { font: 600 0.95rem var(--display); color: var(--muted); }
+.cells .id { font: 700 1.05rem var(--display); }
+.cells .status { font-weight: 600; color: var(--c); background: var(--c-bg); }
+.cells .check { color: var(--muted); font-size: 0.88rem; }
+.done { --c: var(--done); --c-bg: var(--done-bg); }
+.active { --c: var(--active); --c-bg: var(--active-bg); }
+.planned { --c: var(--planned); --c-bg: var(--planned-bg); }
+/* Selected cell as in Excel: border plus fill handle bottom right */
+.cells td.selected { outline: 2px solid var(--select); outline-offset: -2px; position: relative; }
+.cells td.selected::after { content: ""; position: absolute; right: -4px; bottom: -4px; width: 7px; height: 7px;
+                            background: var(--select); border: 1px solid var(--sheet); }
+.tabs { display: flex; border-top: 1px solid var(--line); background: var(--head); font: 500 0.85rem var(--display); }
+.tabs span { padding: 6px 16px; color: var(--muted); }
+.tabs .current { background: var(--sheet); color: var(--select); border-bottom: 2px solid var(--select); }
+
+.legend { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 12px 0 0; font-size: 0.9rem; color: var(--muted); }
+.legend span::before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 6px;
+                       vertical-align: -1px; background: var(--c-bg); border: 1px solid var(--c); }
+
+/* Milestones in detail */
+.milestones { list-style: none; margin: 24px 0 0; padding: 0; display: grid; gap: 1px; background: var(--line);
+              border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.milestones li { background: var(--sheet); display: grid; grid-template-columns: 64px 1fr; gap: 0 16px; padding: 16px 18px; }
+.milestones .id { font: 700 1.6rem/1 var(--display); color: var(--c); }
+.milestones h3 { font: 600 1.15rem/1.2 var(--display); margin: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.badge { font: 500 0.8rem var(--text); color: var(--c); background: var(--c-bg); border-radius: 10px; padding: 0 8px; }
+.milestones p { margin: 6px 0 0; max-width: 72ch; }
+.milestones .result { color: var(--muted); font-size: 0.95rem; }
+
+/* Tools */
+.tools { margin-top: 20px; background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.tools table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+.tools th, .tools td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.tools tr:last-child td { border-bottom: 0; }
+.tools th { font: 600 0.9rem var(--display); color: var(--muted); background: var(--head); }
+.tools td:first-child { white-space: nowrap; }
+.measure { margin-top: 20px; background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.measure table { width: 100%; border-collapse: collapse; font-size: 0.95rem; font-variant-numeric: tabular-nums; }
+.measure th, .measure td { text-align: right; padding: 8px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.measure th:nth-child(-n+2), .measure td:nth-child(-n+2) { text-align: left; }  /* task and kind are text */
+.measure th { font: 600 0.9rem var(--display); color: var(--muted); background: var(--head); }
+.measure tr:last-child td { border-bottom: 0; }
+
+/* Flow and rules */
+ol.steps { padding-left: 22px; max-width: 72ch; } ol.steps li { margin: 8px 0; }
+.rules { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line);
+         border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin-top: 20px; }
+.rules div { background: var(--sheet); padding: 14px 16px; }
+.rules b { display: block; font: 600 1.05rem var(--display); margin-bottom: 2px; }
+.rules p { margin: 0; font-size: 0.95rem; color: var(--muted); }
+
+footer { padding: 56px 0 40px; color: var(--muted); font-size: 0.9rem; }
+
+/* Language switch (DE/EN) and jump to top */
+.lang { display: inline-flex; flex-shrink: 0; margin-top: 6px; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+.lang button { font: 600 0.95rem var(--display); border: 0; background: var(--sheet); color: var(--muted); padding: 6px 12px; cursor: pointer; }
+.lang button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+.lang button:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
+.to-top { position: fixed; right: 16px; bottom: 16px; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center;
+          background: var(--ink); color: var(--bg); text-decoration: none; font: 600 1.3rem/1 var(--display);
+          box-shadow: 0 4px 12px rgba(0,0,0,.25); opacity: 0; visibility: hidden; transition: opacity .2s, visibility .2s; }
+.to-top.visible { opacity: 1; visibility: visible; }
+.to-top:focus-visible { outline: 2px solid var(--link); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) { .to-top { transition: none; } }
+
+/* Phone: column D (check) moves to the list below, rules stacked */
+@media (max-width: 640px) {
+  body { font-size: 16px; }
+  header { padding-top: 28px; }
+  section { padding-top: 40px; }
+  .cells .col-d { display: none; }
+  .cells .col-a { width: 76px; } .cells .col-c { width: 92px; }
+  .cells th, .cells td { padding: 6px; }
+  .rules { grid-template-columns: 1fr; }
+  .tools th, .tools td { padding: 8px 10px; }
+  .tools thead { display: none; }
+  .tools tr, .tools td { display: block; }
+  .tools td:first-child { padding-bottom: 0; border: 0; }
+  .measure .minor { display: none; }  /* on phones: task, passed, rule violations */
+  .measure th, .measure td { padding: 6px 6px; font-size: 0.85rem; }
+  .measure th { white-space: normal; }
+  .measure code { font-size: 0.78rem; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .milestones li { grid-template-columns: 1fr; }
+  .milestones .id { margin-bottom: 6px; }
+}
