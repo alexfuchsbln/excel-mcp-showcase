@@ -122,7 +122,7 @@ def test_currency_is_reported_and_never_mixed():
     """Adding up dollars and euros would be a wrong number."""
     out, log = clean_dataframe(pd.DataFrame({"a": ["$5.50", "7.25 USD"], "b": ["$5.50", "€7.25"]}))
     assert out["a"].tolist() == [5.5, 7.25] and any("(USD)" in line for line in log)
-    assert out["b"].tolist() == ["$5.50", "€7.25"] and any("several currencies (EUR, USD)" in line for line in log)
+    assert out["b"].tolist() == ["$5.50", "€7.25"] and any("several currencies ($, EUR)" in line for line in log)
 
 
 def test_whole_numbers_in_parentheses_may_be_a_numbering():
@@ -201,3 +201,13 @@ def test_doubtful_columns_are_reported(texts, note):
 def test_huge_whole_numbers():
     out, _ = clean_dataframe(pd.DataFrame({"a": [1e19, 2.0]}))  # larger than a 64-bit integer: was an internal error
     assert out["a"].tolist() == [1e19, 2.0]
+
+
+@pytest.mark.parametrize("values,expected", [
+    (["12,5 %", "8"], None), (["12,5 %", 8.0], None),  # became 0.125 and 8: an average of 406 %
+    (["12,5 %", "8 %"], [0.125, 0.08]), (["12,5 %", "0"], [0.125, 0]), (["12,5 %", 0.08], [0.125, 0.08]),  # 0.08: cell in % format
+])
+def test_percentages_next_to_plain_numbers_stay_text(values, expected):
+    out, log = clean_dataframe(pd.DataFrame({"a": pd.Series(values, dtype=object)}))
+    assert out["a"].tolist() == (expected or ["12,5 %", "8"])
+    assert any("percentages and plain numbers" in line for line in log) == (expected is None)

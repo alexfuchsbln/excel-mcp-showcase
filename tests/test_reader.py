@@ -1,9 +1,13 @@
+import time
+import zipfile
 from datetime import date, datetime
 
 import pytest
 
-from excel_mcp.reader import read
+from excel_mcp.reader import ERROR, read
 from excel_mcp.util import ToolError
+
+from .conftest import workbook
 
 
 def test_xlsx_all_sheets_values_only(samples):
@@ -191,3 +195,28 @@ def test_csv_delimiter(tmp_path, newline, lines, first, last):
 def test_csv_delimiter_in_a_large_file(tmp_path, newline):
     (tmp_path / "x.csv").write_text(newline.join(["Region,Amount", *["North,5.5"] * 20_000]), encoding="utf-8", newline="")
     assert {len(row) for row in read(tmp_path / "x.csv")["x"]} == {2}
+
+
+def test_error_cells_are_not_just_empty(tmp_path):
+    """calamine delivers #DIV/0! as empty text. Two sheets whose file parts are not in the order of the workbook."""
+    wb = workbook(["K", "Wert"], ["A", 10], ["B", "#DIV/0!"], ["C", None])
+    wb.active.title = "Zahlen & mehr"
+    wb.create_sheet("Ohne", 0).append(["nur", "Text"])
+    wb.save(tmp_path / "a.xlsx")
+    sheets = read(tmp_path / "a.xlsx")
+    assert sheets["Zahlen & mehr"] == [["K", "Wert"], ["A", 10], ["B", ERROR], ["C", None]] and sheets["Ohne"] == [["nur", "Text"]]
+
+
+def test_crafted_error_cells(tmp_path):
+    """One endless attribute took 37 seconds, error cells in sheets nobody reads 2.6 GB."""
+    workbook(["K", "Wert"], ["A", "#DIV/0!"]).save(tmp_path / "a.xlsx")
+    with zipfile.ZipFile(tmp_path / "a.xlsx") as old, zipfile.ZipFile(tmp_path / "b.xlsx", "w", zipfile.ZIP_DEFLATED) as new:
+        for name in old.namelist():
+            data = old.read(name)
+            new.writestr(name, data.replace(b"<sheet ", b"<sheet " + b"a" * 80_000 + b" ") if name == "xl/workbook.xml" else data)
+    start = time.perf_counter()
+    try:
+        read(tmp_path / "b.xlsx")
+    except ToolError:
+        pass
+    assert time.perf_counter() - start < 2

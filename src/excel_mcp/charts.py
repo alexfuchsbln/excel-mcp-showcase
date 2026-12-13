@@ -2,6 +2,7 @@
 draws what the formulas currently yield."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from .spec import Chart
@@ -63,7 +64,7 @@ def make(wb, chart: Chart, cells: TableCells, theme: dict, by_word: str):
 
 def _axis(number_format: str) -> str:
     """Axis labels calmer than the cell: no decimals for amounts, no red for negatives."""
-    return number_format.replace("0.00", "0").replace("[Red]", "")
+    return re.sub(r"\.00+", "", number_format).replace("[Red]", "")
 
 
 def _series(cells: TableCells, label: str, kind: str, color: str, colors: list[str]) -> dict:

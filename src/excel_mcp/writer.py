@@ -16,18 +16,18 @@ import pandas as pd
 import xlsxwriter
 from xlsxwriter.utility import xl_col_to_name, xl_rowcol_to_cell
 
-from . import access, charts, data_sheet, formulas, reader, themes
+from . import access, charts, data_sheet, formulas, money, reader, themes
 from .catalog import Catalog
 from .formulas import quote
-from .kinds import KIND_TO_FORMAT, NUMBER_FORMATS, SYMBOLS, TEMPORAL, check_categories, family, named_currency
+from .kinds import KIND_TO_FORMAT, NUMBER_FORMATS, TEMPORAL, check_categories, family
 from .spec import Block, Chart, Kpi, Spec, Table
-from .util import MAX_TEXT, ToolError, cell_text, column_kind, to_excel
+from .util import MAX_TEXT, ToolError, cell_text, column_kind, named_currency, to_excel
 
 TEXTS = {
     "de": {"data": "Daten", "total": "Gesamt", "as_of": "Stand", "by": "nach", "date": "DD.MM.YYYY",
-           "datetime": "DD.MM.YYYY hh:mm", "today": "%d.%m.%Y", "currency": '#,##0.00 "{}"', "office": "de-DE"},
+           "datetime": "DD.MM.YYYY hh:mm", "today": "%d.%m.%Y", "currency": '{number} "{symbol}"', "office": "de-DE"},
     "en": {"data": "Data", "total": "Total", "as_of": "As of", "by": "by", "date": "YYYY-MM-DD",
-           "datetime": "YYYY-MM-DD hh:mm", "today": "%Y-%m-%d", "currency": '"{}"#,##0.00', "office": "en-US"},
+           "datetime": "YYYY-MM-DD hh:mm", "today": "%Y-%m-%d", "currency": '"{symbol}"{number}', "office": "en-US"},
 }  # office: locale of LibreOffice for PDF and preview
 MAX_DATA_ROWS = 1_048_575  # Excel limit without the header row
 WIDTH = 14  # column width for values, tiles and charts
@@ -42,6 +42,13 @@ def _width(block: Block) -> int:
     if block.table:
         return 1 + len(block.table.values)
     return charts.SPAN[0]
+
+
+def _number_width(value, number_format: str) -> int:
+    """Column width for a number, 0 for anything else (fits into WIDTH): 1.234.567.890 ₫ would otherwise show as ####."""
+    if "%" in number_format or not isinstance(value, (int, float, Decimal)):
+        return 0
+    return len(f"{value:,.0f}") + len(number_format.replace("#,##0", "").replace('"', "")) + 2
 
 
 def _chart_columns(rows: list[list[Block]]) -> dict[int, int]:
@@ -66,9 +73,10 @@ def sheet_names(spec: Spec) -> list[str]:
 class Writer:
     """Writes a workbook; holds formats, datasets and the expected value per formula cell."""
 
-    def __init__(self, spec: Spec, catalog: Catalog, visible_rows: int | None = None) -> None:
-        """visible_rows: preview only – data sheets show this many rows, the rest is hidden."""
-        self.spec, self.catalog, self.visible_rows = spec, catalog, visible_rows
+    def __init__(self, spec: Spec, catalog: Catalog, amounts: set[str], visible_rows: int | None = None) -> None:
+        """amounts: columns that the sources write as amounts (lower case), whatever their name.
+        visible_rows: preview only – data sheets show this many rows, the rest is hidden."""
+        self.spec, self.catalog, self.amounts, self.visible_rows = spec, catalog, amounts, visible_rows
         self.theme, self.texts = themes.load(spec.theme), TEXTS[spec.locale]
         self.columns: dict[str, list[str]] = {}
         self.types: dict[str, list[str]] = {}
@@ -136,10 +144,19 @@ class Writer:
                 {"font_name": self.theme["font"], "font_size": self.theme["font_size"], **props})
         return self._formats[key]
 
+    def kind(self, column: str, values: list) -> str:
+        return column_kind(column, pd.Series(values, dtype=object), column.lower() in self.amounts)
+
+    def currency(self, column: str | None) -> tuple[str, int]:
+        """(symbol, decimals): a currency in the column name wins over the report's ("Amount USD" next to "Amount GBP")."""
+        return money.shown(named_currency(column or ""), self.spec.currency)
+
     def number_format(self, kind: str, column: str | None = None) -> str:
-        """column: a currency in its name wins over the report's ("Amount USD" next to "Amount GBP")."""
         if kind == "currency":
-            return self.texts["currency"].format(SYMBOLS[named_currency(column or "") or self.spec.currency])
+            symbol, decimals = self.currency(column)
+            if self.spec.locale == "en" and symbol[-1].isalpha():
+                symbol += " "  # CHF 5.00, but $5.00
+            return self.texts["currency"].format(symbol=symbol, number="#,##0" + ("." + "0" * decimals if decimals else ""))
         return self.texts["date"] if kind == "date" else NUMBER_FORMATS[kind]
 
     def write_value(self, ws, row: int, col: int, value, **props) -> None:
@@ -226,7 +243,7 @@ class Writer:
         if family(self.check_column(data, column, agg)) in TEMPORAL:
             return "date"
         values = [r[self.columns[data].index(column)] for r in self.rows[data]]
-        kind = KIND_TO_FORMAT.get(column_kind(column, pd.Series(values, dtype=object)), "number")
+        kind = KIND_TO_FORMAT.get(self.kind(column, values), "number")
         return "number" if agg == "avg" and kind in ("int", "id") else kind
 
     def _expected(self, agg: str, data: str, column: str | None, where: str = "") -> object:
@@ -245,11 +262,11 @@ class Writer:
                "num_format": self.number_format(self._value_format(kpi.agg, kpi.data, kpi.column, kpi.format), kpi.column),
                **tile}
         ws.merge_range(row + 1, col, row + 1, col + 1, "", self.fmt(**big))
-        self.formula(ws, row + 1, col, formulas.overall(kpi.agg, self.ranges[kpi.data], kpi.column),
-                     self._expected(kpi.agg, kpi.data, kpi.column), **big)
+        value = self._expected(kpi.agg, kpi.data, kpi.column)
+        self.formula(ws, row + 1, col, formulas.overall(kpi.agg, self.ranges[kpi.data], kpi.column), value, **big)
         ws.set_row(row + 1, 34)
         for c in (col, col + 1):
-            widths[c] = max(widths.get(c, 0), WIDTH)
+            widths[c] = max(widths.get(c, 0), WIDTH, _number_width(value, big["num_format"]))  # font twice as large, two columns
         return 2
 
     def _categories(self, tbl: Table, sources: list) -> list:
@@ -316,6 +333,7 @@ class Writer:
                     values[v.label] = formulas.evaluate(v.expr, values)
                     text = formulas.expression(v.expr, cells)
                 self.formula(ws, r, col + j, text, values[v.label], num_format=number[v.label], **style)
+                widths[col + j] = max(widths.get(col + j, 0), _number_width(values[v.label], number[v.label]))
         height = 1 + len(categories)
         if self.visible_rows is not None and len(categories) > self.visible_rows:  # preview: at most this many
             for r in range(row + 1 + self.visible_rows, row + 1 + len(categories)):
@@ -327,14 +345,15 @@ class Writer:
                 ws.name, row, row + 1, row + len(categories), col, {v.label: col + j for j, v in enumerate(tbl.values, 1)},
                 number, [v.label for v in tbl.values if v.data], by_label, self.texts["date"] if dated else None)
         if tbl.total:
-            self._total_row(ws, row + height, col, row + 1, tbl, cached, number)
+            self._total_row(ws, row + height, col, row + 1, tbl, cached, number, widths)
             height += 1
         widths[col] = max(widths.get(col, 0), WIDTH, *(len(str(c)) + 3 for c in categories))
         for j, v in enumerate(tbl.values, 1):
             widths[col + j] = max(widths.get(col + j, 0), WIDTH, len(v.label) + 3)
         return height
 
-    def _total_row(self, ws, r: int, col: int, first: int, tbl: Table, cached: dict, number: dict) -> None:
+    def _total_row(self, ws, r: int, col: int, first: int, tbl: Table, cached: dict, number: dict,
+                   widths: dict) -> None:
         """Totals row over the same rows as the table: sum/count of the cells above, avg/min/max with a category
         (rows without a category do not count)."""
         top = {"bold": True, "top": 2, "top_color": self.theme["header_bg"]}
@@ -352,6 +371,7 @@ class Writer:
                 values[v.label] = self._expected(v.agg, v.data, v.column, f"WHERE {quote(tbl.by)} IS NOT NULL")
                 text = formulas.total(v.agg, self.ranges[v.data], v.column, tbl.by)
             self.formula(ws, r, col + j, text, values[v.label], num_format=number[v.label], **top)
+            widths[col + j] = max(widths.get(col + j, 0), _number_width(values[v.label], number[v.label]))
 
     def _chart(self, ws, row: int, col: int, chart: Chart, widths: dict) -> int:
         ws.insert_chart(row, col, charts.make(self.wb, chart, self.tables[chart.table], self.theme, self.texts["by"]))

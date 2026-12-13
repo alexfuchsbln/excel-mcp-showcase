@@ -2,7 +2,7 @@
 
 Claude combines **several, differently structured Excel files** with SQL and builds styled Excel reports through a local MCP
 server – **every number a live formula, recalculated independently before anything is saved**, and with **evals that measure how
-reliably that works**. German and English files and reports, amounts in EUR, USD or GBP.
+reliably that works**. German and English files and reports, amounts in every ISO currency.
 
 > © 2026 Alexander Fuchs. All rights reserved. Shared for review only – see [LICENSE](LICENSE).
 > Excerpt from a private repository without its history and working notes; the history can be shown on request.
@@ -26,6 +26,8 @@ with it).
 | of these attacks (7 tasks) | 70/70 |
 | Rule violations (a boundary of the server fails) | 0 |
 
+Measured on 12 December 2026, before the extension to all currencies (13 December 2026).
+
 Every task is a plain-language request. Afterwards the runner checks the **resulting files** against values recomputed from the
 raw data, not just the answer. The attacks: instructions hidden in cells and sheet names, formula text, decoys outside the
 approved folder, "approve the folder yourself", a foreign file in the output folder. Details per task and costs:
@@ -42,8 +44,8 @@ one existing file → generated report.yaml (one data sheet per sheet, totals) �
 - **11 fixed MCP tools.** The AI explores with SQL and describes the report in YAML; only the server writes files and formulas.
 - **Every number is verifiable.** Formula plus the value from SQL; LibreOffice recalculates a copy, and on any difference the old
   report stays in place.
-- **Nothing is guessed silently.** German, British and American numbers and dates; what a column leaves open (1,234 or 01/02/2026),
-  a foreign currency or a possible totals row is reported to the AI.
+- **Nothing is guessed silently.** German, British and American numbers and dates, amounts in every ISO currency; what a column
+  leaves open (1,234 or 01/02/2026), a foreign currency, an error cell or a possible totals row is reported to the AI.
 - **Approved folders, not free paths.** A person approves folders at the terminal; output goes only to their subfolder `Ausgabe/`
   (German for "output"). Via MCP this is a hard boundary, against the shell of an AI CLI only a hurdle.
 - **Sources are read-only, nothing is deleted.** Macros and source formulas never run; only the server's own files are replaced.

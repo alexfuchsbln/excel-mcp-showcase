@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+import zipfile
 from itertools import groupby
 from pathlib import Path
 
@@ -22,6 +23,8 @@ MAX_CELLS = 2_000_000
 MAX_COLUMNS = 1000
 SAMPLE = 64 * 1024  # characters of a CSV file that decide its delimiter
 _ONE_VALUE = re.compile(r"[^,]+, [^,]+|-?[\d.]+,\d+\D*")  # "Meier, Hans" or "1,50 EUR" in a file with a single column
+ERROR = "#ERROR!"  # an error cell of an xlsx/xlsm file, whichever error it is; table.py reports it
+XLS_NOTE = "error cells (#DIV/0! …) of .xls files cannot be told from empty ones – if in doubt, save the file as .xlsx"
 MAX_UNPACKED = 300 * 1024 * 1024  # unpacked size of an xlsx/ods; a sheet with 2 million cells needs about 150 MB
 
 
@@ -31,13 +34,19 @@ def read(path: Path) -> dict[str, list[list]]:
         if path.suffix.lower() == ".csv":
             sheets = {path.stem: _csv(path)}
         else:
-            extent.check(path, MAX_CELLS, MAX_COLUMNS, MAX_UNPACKED)
+            errors = extent.check(path, MAX_CELLS, MAX_COLUMNS, MAX_UNPACKED)
+            if errors:
+                with zipfile.ZipFile(path) as z:
+                    parts = extent.parts(z)
             wb = CalamineWorkbook.from_path(str(path))
             sheets = {}
             for name in wb.sheet_names:
                 sheet = wb.get_sheet_by_name(name)
                 extent.check_size(path, sheet.height, sheet.width, MAX_CELLS, MAX_COLUMNS)
-                sheets[name] = sheet.to_python(skip_empty_area=False)
+                rows = sheets[name] = sheet.to_python(skip_empty_area=False)
+                for row, column in (divmod(e, extent.ROW) for e in (errors and errors.get(parts.get(name), ()))):
+                    if row <= len(rows) and column <= len(rows[row - 1]):
+                        rows[row - 1][column - 1] = ERROR
     except PasswordError as e:
         raise ToolError(f"File is password-protected: {path.name}") from e
     except (CalamineError, XmlError, ZipError, OSError, csv.Error) as e:

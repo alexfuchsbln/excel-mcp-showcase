@@ -13,6 +13,8 @@ from itertools import islice
 import pandas as pd
 from mcp.server.mcpserver.exceptions import ToolError as MCPToolError
 
+from . import money
+
 
 class ToolError(MCPToolError, ValueError):
     """Error with a clear message for the AI. The MCP SDK passes the text on only for its own ToolError."""
@@ -66,7 +68,7 @@ def detect_header_row(rows: Iterable[Sequence], scan: int = 20) -> int:
 # 1.250.000). English: AMOUNT_WORDS on the last word ("Net Sales", not "Sales Qty"); ENGLISH_IDS also win over an
 # English amount ("Cost Center", "Price List No", but not "Cost per Center" or "Umsatz Konto").
 CURRENCY_HEADS = ("umsatz", "betrag", "preis", "kosten", "gehalt", "budget", "wert", "erlös", "netto", "brutto", "summe")
-CURRENCY_WORDS = ("eur", "€", "usd", "$", "gbp", "£", "ist", "plan", "revenue", "amount", "price", "cost")
+CURRENCY_WORDS = ("ist", "plan", "revenue", "amount", "price", "cost")
 AMOUNT_WORDS = ("revenue", "revenues", "amount", "amounts", "price", "prices", "cost", "costs", "sales", "turnover",
                 "expense", "expenses", "salary", "salaries", "wages", "profit", "income", "earnings", "fee", "fees",
                 "actual", "debit", "credit", "subtotal")
@@ -89,8 +91,42 @@ def _named(name: str, heads: tuple, words: tuple, last: bool = False) -> bool:
     return any(t in words or t.endswith(heads) for t in (tokens[-1:] if last else tokens))
 
 
-def column_kind(name: str, series: pd.Series) -> str:
-    """date, percent, currency, id, int, number or text – by the values, refined by the name.
+def is_amount(name: str) -> bool:
+    """Does the column name speak of money: 'Umsatz', 'Net Sales', 'Fee'?"""
+    return _named(name, CURRENCY_HEADS, CURRENCY_WORDS + AMOUNT_WORDS)
+
+
+def currencies_of(name: str) -> set[str]:
+    """Marks (money.py) in a column name: 'Amount USD', 'amount_chf', 'umsatz_sek' and 'Q1 (TRY)' – but not 'Dauer SEK',
+    'Teile NOK' or 'sales_all' (unsure_codes)."""
+    words = re.findall(r"[^\W\d_]+", name)
+    found = [s for s in money.spellings(name) if s not in money.DECIMALS and (
+        not s[0].isalpha() or s[-1] in "$¥" or s in money.TRUSTED or f"({s})" in name)]
+    for i, word in enumerate(words):
+        code, last = word.upper(), i == len(words) - 1
+        if code in money.DECIMALS and (
+                code in ("EUR", "USD", "GBP") or code in money.TRUSTED and (word.isupper() or last)
+                or word.isupper() and (f"({word})" in name or f"[{word}]" in name)
+                or last and code not in money.WORDS and is_amount(" ".join(words[:-1]))):
+            found.append(code)
+    return money.merged(money.marks(found))
+
+
+def unsure_codes(name: str) -> list[str]:
+    """Codes in capitals that do not count as the currency of the column, because they may mean something else."""
+    known = currencies_of(name)
+    return [] if known else [w for w in re.findall(r"[^\W\d_]+", name) if w in money.DECIMALS]
+
+
+def named_currency(name: str) -> str | None:
+    """The currency mark of a column name; None without or with several ('EUR/USD')."""
+    found = currencies_of(name)
+    return found.pop() if len(found) == 1 else None
+
+
+def column_kind(name: str, series: pd.Series, money: bool = False) -> str:
+    """date, percent, currency, id, int, number or text – by the values, refined by the name. money: the source writes or
+    formats the column as amounts, whatever its name ("Belopp").
     Formulas (e.g. a total row) do not count."""
     vals = [v for v in series.dropna() if not (isinstance(v, str) and v.startswith("="))]
     if not vals:
@@ -109,14 +145,14 @@ def column_kind(name: str, series: pd.Series) -> str:
     if (whole and _named(english, (), ENGLISH_IDS, last=True) and tokenize(name) not in (["number"], ["total", "number"])
             and not _named(name, CURRENCY_HEADS, ("ist", "plan", "per", "by", "for"))):
         return "id"
-    if _named(name, CURRENCY_HEADS, CURRENCY_WORDS) and not _named(name, (), ("%", "percent", "pct")):
+    if (_named(name, CURRENCY_HEADS, CURRENCY_WORDS) or currencies_of(name)) and not _named(name, (), ("%", "percent", "pct")):
         return "currency"
     if whole and (_named(name, ID_HEADS, ID_WORDS, last=True) or
                   (_named(name, YEAR_HEADS, YEAR_WORDS) and nums.between(1900, 2100).all())):
         return "id"
     if _named(english, (), AMOUNT_WORDS, last=True) and not _named(english, (), COUNT_WORDS):
         return "currency"
-    return "int" if whole else "number"
+    return "currency" if money else "int" if whole else "number"
 
 
 def to_excel(value):

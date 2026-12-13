@@ -9,45 +9,47 @@ import re
 import zipfile
 from pathlib import Path
 
-from .extent import tags
-from .kinds import SYMBOLS, Currency
+from . import extent
+from .money import in_format
 
 _STYLES = re.compile(rb"<(/?)(?:\w+:)?(numFmt|cellXfs|xf)\b([^<>]*)>")
 _NUMBER = re.compile(rb'\bnumFmtId="(\d+)"')
 _CODE = re.compile(rb'\bformatCode="([^"]*)"')
-_CELL = re.compile(rb'<(?:\w+:)?c\b[^<>]*\bs="(\d+)"[^<>]*(?<!/)>')  # with content: not <c … />
-_BRACKET = re.compile(r"\[\$([^\]-]*)[^\]]*\]")  # [$€-407] → €, but [$-409] is only the language of a date
+_STYLE = re.compile(rb'\bs="(\d+)"')
 
 
-def currencies(path: Path) -> set[Currency] | None:
-    """Currencies in which cells with content are formatted, over all sheets; None if the file type does not tell
-    (xls, ods). CSV has no formats."""
+def currencies(path: Path) -> dict[str, dict[int, dict[str, int]]] | None:
+    """Sheet → column (0-based) → currency mark (money.py) of its cells with content → last row (1-based) that has it.
+    None if the file type does not tell (xls, ods). CSV has no formats."""
     if path.suffix.lower() in (".xls", ".ods"):
         return None
     if path.suffix.lower() == ".csv":
-        return set()
+        return {}
     try:
         with zipfile.ZipFile(path) as z:
             styles = _styles(z)
-            used = set()
-            for part in z.namelist():
-                if part.startswith("xl/worksheets/") and part.endswith(".xml"):
-                    for (style,) in tags(z, part, _CELL):
-                        if style in styles:
-                            used |= styles.pop(style)
-                        if not styles:  # all seen; most files have none at all
-                            return used
-            return used
+            return {sheet: _columns(z, part, styles) for sheet, part in extent.parts(z).items()
+                    if part.startswith("xl/worksheets/")} if styles else {}  # most files have none at all
     except (zipfile.BadZipFile, KeyError, OSError):
-        return set()
+        return {}
 
 
-def _styles(z: zipfile.ZipFile) -> dict[bytes, set[Currency]]:
+def _columns(z: zipfile.ZipFile, part: str, styles: dict[bytes, set[str]]) -> dict[int, dict[str, int]]:
+    found: dict[int, dict[str, int]] = {}
+    for row, col, attributes in extent.cells(z, part):
+        style = _STYLE.search(attributes)
+        if style and style[1] in styles and not attributes.endswith(b"/"):  # with content: not <c … />
+            for mark in styles[style[1]]:
+                found.setdefault(col - 1, {})[mark] = row
+    return found
+
+
+def _styles(z: zipfile.ZipFile) -> dict[bytes, set[str]]:
     """Cell style (position in cellXfs) → its currencies; only styles with a currency."""
-    codes: dict[bytes, set[Currency]] = {}
-    styles: dict[bytes, set[Currency]] = {}
+    codes: dict[bytes, set[str]] = {}
+    styles: dict[bytes, set[str]] = {}
     position = None  # within cellXfs
-    for closing, kind, attributes in tags(z, "xl/styles.xml", _STYLES):
+    for closing, kind, attributes in extent.tags(z, "xl/styles.xml", _STYLES):
         number = _NUMBER.search(attributes)
         if kind == b"cellXfs":
             position = None if closing else 0
@@ -58,10 +60,3 @@ def _styles(z: zipfile.ZipFile) -> dict[bytes, set[Currency]]:
                 styles[str(position).encode()] = codes[number[1]]
             position += 1
     return styles
-
-
-def in_format(code: str) -> set[Currency]:
-    """'"$"#,##0.00' and '[$$-409]#,##0.00' → USD; CA$ and A$ are other currencies."""
-    code = _BRACKET.sub(r"\1", code)
-    return {name for name, symbol in SYMBOLS.items()
-            if re.search(rf"(?<![A-Za-z])(US)?{re.escape(symbol)}|\b{name}\b", code)}

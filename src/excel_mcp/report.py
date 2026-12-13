@@ -10,12 +10,13 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import access, formats, pdf, reader, table, validate
+import pandas as pd
+
+from . import access, formats, money, pdf, reader, table, validate
 from .catalog import MAX_ROWS, Catalog
-from .clean import AMBIGUOUS, converted_from
-from .kinds import SYMBOLS, named_currency
+from .clean import marks_of
 from .spec import Spec
-from .util import ToolError, unique_headers
+from .util import ToolError, named_currency, unique_headers, unsure_codes
 from .writer import Writer, sheet_names
 
 
@@ -71,10 +72,10 @@ def export_pdf(spec: Spec, target: Path, checked: list[Path]) -> Path:
 
 
 def _writer(spec: Spec, checked: list[Path], visible_rows: int | None = None) -> Writer:
-    """Read sources like open_sources (each file once), create datasets as views. Into the notes: ambiguous columns and
-    currencies of the sources that the report does not show.
+    """Read sources like open_sources (each file once), create datasets as views. Into the notes: what may have
+    changed numbers while reading (table.DOUBTS) and currencies of the sources that the report does not show.
     visible_rows: see Writer (preview)."""
-    catalog, notes, found = Catalog(), [], {}  # found: (source, currency, in the name?) → columns
+    catalog, notes, found, amounts = Catalog(), [], [], set()  # found: (source, SQL name, header, mark, in the name?)
     files: dict[Path, tuple] = {}  # sheets and currencies of the cell formats
     for name, src in spec.sources.items():
         path = access.source(src.path)
@@ -85,30 +86,47 @@ def _writer(spec: Spec, checked: list[Path], visible_rows: int | None = None) ->
         if not src.sheet and len(sheets) > 1:
             raise ToolError(f"Source '{name}': {path.name} has several sheets – set sheet ({', '.join(sheets)})")
         rows = sheets[src.sheet] if src.sheet else next(iter(sheets.values()))
-        df, _, log = table.build(rows, src.header_row, src.locale)
-        notes += [f"Source '{name}': {line}" for line in log if AMBIGUOUS in line]
-        for column in df.columns:
-            named = named_currency(column)
-            line = next((line for line in log if line.startswith(f"'{column}': ")), "")
-            if code := named or next((c for c in SYMBOLS if converted_from(c) in line), None):
-                found.setdefault((name, code, bool(named)), []).append(column)
-        for code in sorted(currencies or ()):
-            found.setdefault((name, code, False), []).append("cell format")
+        df, _, log = table.build(rows, src.header_row, src.locale, (currencies or {}).get(src.sheet or next(iter(sheets))))
+        notes += [f"Source '{name}': {line}" for line in log if any(doubt in line for doubt in table.DOUBTS)]
+        if path.suffix.lower() == ".xls":
+            notes.append(f"Source '{name}': {reader.XLS_NOTE}")
+        for sql, header in catalog.add_table(name, df).items():
+            named = named_currency(header)
+            marks = {named} if named else marks_of(header, log)
+            codes = [c for c in unsure_codes(header) if not marks and pd.api.types.is_numeric_dtype(df[header])]
+            if marks or spec.currency in codes:
+                amounts |= {sql, header.lower()}
+            found += [(name, sql, header, mark, bool(named)) for mark in sorted(marks)]
+            found += [(name, sql, header, code, None) for code in codes if code != spec.currency]
         if currencies is None and "currency" not in spec.model_fields_set:
             notes.append(f"Source '{name}': currency formats cannot be read from {path.suffix} files – the report shows "
                          f"{spec.currency}; set currency")
-        catalog.add_table(name, df)
     for name, dataset in spec.datasets.items():
         catalog.define(name, dataset.sql)
-    writer = Writer(spec, catalog, visible_rows)
-    shown = {spec.currency, *(named_currency(c) for columns in writer.columns.values() for c in columns)}
-    notes += [f"Source '{name}': amounts in {code} ({', '.join(columns[:5])}), but the report shows {spec.currency} – set "
-              f"currency, put {code} into the column name or convert in the SQL"
-              for (name, code, named), columns in found.items() if code != spec.currency and not (named and code in shown)]
+    writer = Writer(spec, catalog, amounts, visible_rows)
+    notes += _foreign(found, spec.currency, {c: named_currency(c) for columns in writer.columns.values() for c in columns}, catalog)
     if spec.locale == "en" and "currency" not in spec.model_fields_set:
         notes.append("currency is not set – amounts are shown in EUR")
     writer.notes += notes
     return writer
+
+
+def _foreign(found: list[tuple], currency: str, shown: dict[str, str | None], catalog: Catalog) -> list[str]:
+    """Notes on amounts of the sources that the report shows in another currency. shown: its columns → currency in the name."""
+    others: dict[tuple[str, str], list[str]] = {}
+    notes = []
+    for source, sql, header, mark, named in found:
+        if money.fits(mark, currency) or any(code and money.fits(mark, code) and (named or catalog.sql_name(c).startswith(sql))
+                                             for c, code in shown.items()):
+            continue
+        if named is None:
+            notes.append(f"Source '{source}': '{header}' is not shown in {mark}, which may mean something else – if it is the "
+                         f'currency, name the column "… ({mark})" in the SQL')
+        else:
+            others.setdefault((source, mark), []).append(header)
+    return notes + [f"Source '{source}': amounts in {mark} ({', '.join(columns[:5])}), but the report shows {currency} – set "
+                    f"currency{money.choices(mark)}, put {mark} into the column name or convert in the SQL"
+                    for (source, mark), columns in others.items()]
 
 
 @contextmanager

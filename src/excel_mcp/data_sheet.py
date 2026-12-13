@@ -7,12 +7,11 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-import pandas as pd
 from xlsxwriter.utility import xl_col_to_name
 
 from . import formulas
 from .kinds import KIND_TO_FORMAT, TEMPORAL, family
-from .util import ToolError, column_kind, unique_headers
+from .util import ToolError, unique_headers
 
 if TYPE_CHECKING:
     from .writer import Writer
@@ -39,14 +38,15 @@ def write(w: Writer, name: str) -> None:
         for r in range(w.visible_rows + 1, len(rows) + 1):
             ws.set_row(r, None, None, {"hidden": True})
     for j, column in enumerate(columns):  # autofit measures numbers without format ("21000" instead of "21.000,00 €")
-        shown = max((len(_shown(v, kinds[j])) for v in [*(r[j] for r in rows), totals.get(j)]), default=0)
+        currency = w.currency(column)
+        shown = max((len(displayed(v, kinds[j], currency)) for v in [*(r[j] for r in rows), totals.get(j)]), default=0)
         ws.set_column(j, j, min(60, max(len(column) + 3, shown + 2)))  # header: room for the filter button
     ws.freeze_panes(1, 0)
 
 
 def _format(w: Writer, column: str, sql_type: str, values: list) -> tuple[str | None, dict]:
     """Kind of a column (currency, int, … or None for text) and its cell format."""
-    kind = KIND_TO_FORMAT.get(column_kind(column, pd.Series(values, dtype=object)))
+    kind = KIND_TO_FORMAT.get(w.kind(column, values))
     if kind is None and family(sql_type) == "number":
         kind = "number"
     if kind and kind != "date":
@@ -90,13 +90,14 @@ def _highlight(w: Writer, ws, name: str, column: str, kind: str) -> None:
         ws.conditional_format(1, j, last, j, {"type": "cell", "criteria": "<", "value": 0, "format": red})
 
 
-def _shown(value, kind: str | None) -> str:
-    """Roughly how Excel displays a value – for the column width."""
+def displayed(value, kind: str | None, currency: tuple[str, int]) -> str:
+    """Roughly how Excel displays a value – for the column width. currency: see Writer.currency."""
     if value is None:
         return ""
     if isinstance(value, date):  # datetime included
         return "00.00.0000 00:00" if isinstance(value, datetime) and value.time() != datetime.min.time() else "00.00.0000"
     if isinstance(value, (int, float, Decimal)) and not isinstance(value, bool):
-        return {"currency": f"{value:,.2f} €", "int": f"{value:,.0f}", "id": f"{value:.0f}",
+        symbol, decimals = currency
+        return {"currency": f"{value:,.{decimals}f} {symbol}", "int": f"{value:,.0f}", "id": f"{value:.0f}",
                 "percent": f"{value * 100:.1f} %"}.get(kind, f"{value:,.2f}")
     return str(value)

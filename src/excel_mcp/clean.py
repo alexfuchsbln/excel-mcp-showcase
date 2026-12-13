@@ -8,28 +8,30 @@ from __future__ import annotations
 
 import numbers
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date, datetime, time, timedelta
 from functools import partial
 from typing import Literal
 
 import pandas as pd
 
-from .kinds import SYMBOLS
+from . import money
+from .util import is_amount
 
 Locale = Literal["de", "en-GB", "en-US"]
 AMBIGUOUS = "ambiguous (like 1,234 or 01/02/2026) – if read wrongly, set locale (de, en-GB, en-US)"
 
 _NUMBER = {",": re.compile(r"-?((\d{1,3}(\.\d{3})+|\d+)(,\d+)?|,\d+)"),  # 1.234,56
            ".": re.compile(r"-?((\d{1,3}(,\d{3})+|\d+)(\.\d+)?|\.\d+)")}  # 1,234.56
+_INDIAN = re.compile(r"-?(\d{1,2}(,\d{2})*,\d{3}|\d+)(\.\d+)?")  # 1,23,456.00 – only with these currencies: otherwise a list
+INDIAN = {"INR", "Rs", "PKR", "BDT", "NPR", "LKR"}
+MAX_AMOUNT = 60  # characters: longer texts are no numbers or dates, looking closer took half a minute
 _NUMERIC_TEXT = re.compile(r"-?[\d.,]*\d")
 _LEADING_ZERO = re.compile(r"0[\d ]*\d")  # postal code, article or phone number: stays text
 MAX_DIGITS = 15  # an Excel number holds no more digits: longer whole numbers are identifiers and stay text
-_CURRENCIES = {**{symbol: code for code, symbol in SYMBOLS.items()}, **{code: code for code in SYMBOLS}}
-_CURRENCY = re.compile("|".join(map(re.escape, _CURRENCIES)))
-_ENGLISH = re.compile(r"[-(]*[$£]")  # symbol in front: $1,234 – but USD 1.234 is common in German
 _DATE_FORMATS = [(re.compile(shape, re.I), fmt) for shape, fmt in (
     (r"\d{4}-\d{1,2}-\d{1,2}", "%Y-%m-%d"),
+    (r"\d{4}/\d{1,2}/\d{1,2}", "%Y/%m/%d"),
     (r"\d{1,2}\.\d{1,2}\.\d{4}", "%d.%m.%Y"),
     (r"\d{1,2}\.\d{1,2}\.\d{2}", "%d.%m.%y"),
     (r"\d{1,2}/\d{1,2}/\d{4}", "%d/%m/%Y"),  # American: month first
@@ -41,28 +43,32 @@ _DATE_FORMATS = [(re.compile(shape, re.I), fmt) for shape, fmt in (
     (r"[a-z]{3} \d{1,2}, \d{4}", "%b %d, %Y"),  # Jan 15, 2026
     (r"[a-z]{4,9} \d{1,2}, \d{4}", "%B %d, %Y"),
 )]
+_NOTED = re.compile(r"(?:numbers converted|cell format) \(([^)]+)\)")
 _CLOCK = re.compile(r"[ T](\d{1,2}:\d\d(:\d\d)?( [AP]M)?)$", re.I)
 
 
 def _bare(v: str) -> str:
     """Without currency and spaces: '1.234,50 €' → '1.234,50'. Minus: '($5.00)' and '5.00-' → '-5.00'; '$ -' → '0'.
-    Spaces between digits only as thousands separators: 1 234 567, but not the phone number 555 123 4567."""
-    amount = _CURRENCY.sub("", v)
-    s = re.sub(r"(?<!\d)\s|\s(?!\d)|\s(?=\d{3}(?!\d))", "", amount)
+    Spaces and apostrophes between digits only as thousands separators: 1 234 567 and Swiss 1'234, but not the phone
+    number 555 123 4567."""
+    amount = money.without(v).replace("−", "-")
+    if amount != v:
+        amount = re.sub(r"(?<=\d)[.,][-–—]+\s*$", "", amount)  # CHF 12.–
+    s = re.sub(r"(?<!\d)\s|\s(?!\d)|(\s|(?<=\d)['’])(?=\d{3}(?!\d))", "", amount)
     if s == "-" and amount != v:  # Excel's accounting format
         return "0"
     negative = re.fullmatch(r"\(([\d.,]+%?)\)|([\d.,]+)-", s)
     return "-" + (negative[1] or negative[2]) if negative else s
 
 
-def decimal_marks(texts: list[str]) -> set[str]:
-    """Decimal marks the values of a column prove: none (all ambiguous), one, or both (contradiction). A value is
+def decimal_marks(bare: Iterable[str]) -> set[str]:
+    """Decimal marks the values of a column (see _bare) prove: none (all ambiguous), one, or both (contradiction). A value is
     unambiguous with both characters (the last one separates the decimals), with one character several times
     (thousands: 1.234.567) or once where it cannot separate thousands (1,5 and 1.25, 0.125). 1234.567 stays open: it may be
     an identifier like 2026.010."""
     marks = set()
-    for v in texts:
-        s = _bare(v).removesuffix("%")
+    for v in bare:
+        s = v.removesuffix("%")
         if not _NUMERIC_TEXT.fullmatch(s):
             continue
         if "," in s and "." in s:
@@ -74,12 +80,16 @@ def decimal_marks(texts: list[str]) -> set[str]:
     return marks
 
 
-def parse_number(v: str, decimal: str) -> float | None:
-    """Number from text with the column's decimal mark; '12,5 %' → 0.125."""
-    s = _bare(v)
+def parse_number(v: str, decimal: str, indian: bool = False) -> float | None:
+    """Number from text with the column's decimal mark; '12,5 %' → 0.125. indian: 1,23,456 is a number too."""
+    return _number(_bare(v), decimal, indian)
+
+
+def _number(s: str, decimal: str, indian: bool) -> float | None:
     pct = s.endswith("%")
     s = s.removesuffix("%")
-    if not _NUMBER[decimal].fullmatch(s) or sum(c.isdigit() for c in s.split(decimal)[0]) > MAX_DIGITS:
+    shaped = _NUMBER[decimal].fullmatch(s) or indian and decimal == "." and _INDIAN.fullmatch(s)
+    if not shaped or sum(c.isdigit() for c in s.split(decimal)[0]) > MAX_DIGITS:
         return None
     n = float(s.replace("." if decimal == "," else ",", "").replace(decimal, "."))
     return n / 100 if pct else n
@@ -87,6 +97,8 @@ def parse_number(v: str, decimal: str) -> float | None:
 
 def parse_date(v: str, month_first: bool = False) -> datetime | None:
     """Date from text, optionally with a time; month_first: 01/02/2026 is January 2."""
+    if len(v) > MAX_AMOUNT:
+        return None
     v = re.sub(r"(?i)\bsept\b", "Sep", v.strip())
     clock = _CLOCK.search(v)
     day = v[:clock.start()] if clock else v
@@ -125,47 +137,88 @@ def _parsed(texts: list[str], parse: Callable) -> dict | None:
 
 
 def converted_from(currency: str = "") -> str:
-    """Note for a number column, with its currency; report.py looks for it."""
+    """Note for a number column, with the mark of its currency."""
     return "numbers converted" + (f" ({currency})" if currency else "")
 
 
-def _converted(s: pd.Series, locale: Locale | None) -> tuple[pd.Series, str | None]:
-    """Texts → date or number if all texts of the column match; plus a note for the log."""
-    texts = [v for v in s.dropna() if isinstance(v, str)]
+def in_cell_format(currencies: set[str]) -> str:
+    return f"cell format ({', '.join(sorted(currencies))})"
+
+
+def marks_of(column: str, log: list[str]) -> set[str]:
+    """Currency marks of a column by its texts and cell formats, from the notes above."""
+    prefix = f"'{column}': "
+    return money.merged({mark for line in log if line.startswith(prefix) for found in _NOTED.findall(line[len(prefix):])
+                         for mark in found.split(", ")})
+
+
+def _doubtful(v: str, amounts: bool) -> str | None:
+    """A currency in the text that may be something else: 'TOP 10' or '30 SEK' outside of amounts, 'SVC-1001', 'STN 001'."""
+    for s in money.spellings(v):
+        if s[-1] not in money.SIGNS and s not in ("EUR", "USD", "GBP") and (
+                not amounts and s not in money.TRUSTED or re.search(rf"{re.escape(s)}-?\d", v)
+                or _LEADING_ZERO.fullmatch(_bare(v).lstrip("-"))):
+            return s
+    return None
+
+
+def _plain(v, values: dict) -> bool:
+    """Next to percentages: is this no percentage? 0 is the same either way, and a real number up to 1 may be a cell
+    in percent format (0.08 = 8 %)."""
+    return bool(values[v]) and not v.endswith("%") if isinstance(v, str) else isinstance(v, numbers.Number) and abs(v) > 1
+
+
+def _converted(column: pd.Series, locale: Locale | None, amounts: bool) -> tuple[pd.Series, str | None]:
+    """Texts → date or number if all texts of the column match; plus a note for the log. amounts: named as money."""
+    texts = [v for v in column.dropna() if isinstance(v, str)]
     if not texts or any(_LEADING_ZERO.fullmatch(v) for v in texts):
-        return s, None
+        return column, None
     day_first, month_first = _parsed(texts, parse_date), _parsed(texts, partial(parse_date, month_first=True))
     if values := (month_first or day_first) if locale == "en-US" else (day_first or month_first):
-        if (day_first is None or month_first is None) and any(isinstance(v, date) for v in s):
-            return s, ("dates partly as text (like 01/13/2026) – Excel has probably swapped day and month in the others; "
-                       "stays text, get the original file")
+        if (day_first is None or month_first is None) and any(isinstance(v, date) for v in column):
+            return column, ("dates partly as text (like 01/13/2026) – Excel has probably swapped day and month in the others; "
+                            "stays text, get the original file")
         note, reading = f"{len(texts)} dates converted", "German"
         ambiguous = bool(day_first and month_first and day_first != month_first)
         if any(d.year >= 2030 and str(d.year) not in v for v, d in values.items()):
             note += " (two-digit years from 30 to 68 read as 20xx)"
     else:
-        currencies = sorted({_CURRENCIES[c] for v in texts for c in _CURRENCY.findall(v)})
-        marks = decimal_marks(texts)
-        english = locale in ("en-GB", "en-US") or not locale and any(map(_ENGLISH.match, texts))
+        bare = {v: _bare(v) for v in texts[:1000] if len(v) <= MAX_AMOUNT}
+        if sum(bool(_NUMERIC_TEXT.fullmatch(bare.get(v, "").removesuffix("%"))) for v in texts[:1000]) * 2 <= len(texts[:1000]):
+            return column, None  # mostly words: no need to look at all of them
+        bare = {v: _bare(v) for v in texts if len(v) <= MAX_AMOUNT}
+        currencies = sorted(money.merged({mark for v in bare if (found := money.spellings(v)) for mark in money.marks(found)}))
+        marks = decimal_marks(bare.values())
+        english = locale in ("en-GB", "en-US") or not locale and any(map(money.ENGLISH.match, bare))
+        decimals = money.DECIMALS.get(currencies[0]) if len(currencies) == 1 else None
+        used = {c for v in bare.values() for c in ",." if c in v}
         decimal = next(iter(marks), "." if english else ",")
-        parse = partial(parse_number, decimal=decimal)
+        if not marks and len(used) == 1 and (decimals == 0 or decimals == 3 and not locale):  # ¥1,234 is no 1.234, 12.500 KWD may be
+            decimal = next(iter(used if decimals == 3 else {",", "."} - used))
+        indian = bool(INDIAN.intersection(currencies))
+
+        def parse(v: str) -> float | None:
+            return _number(bare.get(v, ""), decimal, indian)
         values = _parsed(texts, parse) if len(marks) < 2 else None
         if not values:
             if len(marks) > 1:
-                return s, "inconsistent decimal marks (comma and point) – stays text"
+                return column, "inconsistent decimal marks (comma and point) – stays text"
             sample = texts[:1000]
             mostly = sum(parse(v) is not None for v in sample) * 2 > len(sample)
-            return s, "mostly numbers, but not all values can be read as one – stays text" if mostly else None
+            return column, "mostly numbers, but not all values can be read as one – stays text" if mostly else None
         if len(currencies) > 1:
-            return s, f"several currencies ({', '.join(currencies)}) – stays text"
-        separators = any("," in v or "." in v for v in values)
-        if not currencies and not separators and any("(" in v for v in values):
-            return s, "whole numbers in parentheses (numbering or negative?) – stays text"
-        note, reading = f"{len(texts)} " + converted_from(*currencies), "English" if english else "German"
-        ambiguous = not marks and separators
+            return column, f"several currencies ({', '.join(currencies)}) – stays text"
+        if doubtful := next((s for v in values if (s := _doubtful(v, amounts))), None):
+            return column, f"numbers with '{doubtful}' (currency or something else?) – stays text"
+        if any(v.endswith("%") for v in texts) and any(_plain(v, values) for v in column.dropna()):
+            return column, "percentages and plain numbers mixed – stays text"
+        if not currencies and not used and any("(" in v for v in values):
+            return column, "whole numbers in parentheses (numbering or negative?) – stays text"
+        note, reading = f"{len(texts)} " + converted_from(*currencies), "English" if decimal == "." else "German"
+        ambiguous = not marks and bool(used) and decimals != 0
     if ambiguous and not locale:
         note += f", read as {reading} – {AMBIGUOUS}"
-    return s.map(lambda v: values[v] if isinstance(v, str) else v), note
+    return column.map(lambda v: values[v] if isinstance(v, str) else v), note
 
 
 def _kind(v) -> str:
@@ -204,7 +257,7 @@ def clean_dataframe(df: pd.DataFrame, locale: Locale | None = None) -> tuple[pd.
         if changed := sum(isinstance(v, str) and _squash(v) != v for v in s):
             log.append(f"'{col}': {changed} values trimmed")
         s = s.map(_squash)
-        converted, note = _converted(s, locale)
+        converted, note = _converted(s, locale, is_amount(str(col)))
         kinds = {_kind(v) for v in converted.dropna()}
         if len(kinds) > 1:  # otherwise DuckDB would not create the table at all (or turn 1 into the text "1.0")
             reason = note if converted is s else None  # _converted already says why

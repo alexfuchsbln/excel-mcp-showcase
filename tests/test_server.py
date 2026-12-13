@@ -291,8 +291,8 @@ def test_other_currency_than_the_report_is_reported(opened, tmp_path):
     output = str(tmp_path / "Ausgabe" / "sales.xlsx")
     text = US_SPEC.format(path=path, locale="")
     notes = server.build_report(text, output)["notes"]
-    assert notes == ["Source 'sales': amounts in USD (Net Sales), but the report shows EUR – set currency, put USD into the "
-                     "column name or convert in the SQL"]
+    assert notes == ["Source 'sales': amounts in $ (Net Sales), but the report shows EUR – set currency ($ may be USD, CAD, AUD, NZD … "
+                     "– ask the user if unclear), put $ into the column name or convert in the SQL"]
     assert not server.build_report(text.replace("EUR", "USD"), output)["notes"]
     unset = server.build_report(text.replace("currency: EUR\n", ""), output)["notes"]
     assert "currency is not set – amounts are shown in EUR" in unset
@@ -307,7 +307,7 @@ def test_currency_in_the_column_name_wins(opened, tmp_path):
     assert not any("but the report shows" in note for note in result["notes"])
     path.write_text("Region,Fee (USD),Amount\nNorth,5.50,$10.00\n", encoding="utf-8")  # the fee does not vouch for the amount
     result = server.beautify_workbook(str(path), str(output), currency="EUR")
-    assert any("amounts in USD (Amount), but the report shows EUR" in note for note in result["notes"])
+    assert any("amounts in $ (Amount), but the report shows EUR" in note for note in result["notes"])
 
 
 def test_beautify_in_english(opened, tmp_path):

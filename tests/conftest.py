@@ -1,11 +1,18 @@
 import pytest
 from openpyxl import Workbook
 
+from excel_mcp import access
 from excel_mcp.validate import soffice
 
 from .samples import build_samples
 
 needs_lo = pytest.mark.skipif(not soffice(), reason="LibreOffice not installed")
+
+
+@pytest.fixture(autouse=True)
+def _own_home(tmp_path_factory, monkeypatch):
+    """No test may read the real approvals or write to the real log."""
+    monkeypatch.setattr(access, "HOME", tmp_path_factory.mktemp("home"))
 
 
 @pytest.fixture

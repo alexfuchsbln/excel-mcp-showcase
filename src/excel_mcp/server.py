@@ -14,10 +14,10 @@ from pathlib import Path
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Image
 
-from . import access, audit, beautify, formats, reader, report, table, themes
+from . import access, audit, beautify, formats, money, reader, report, table, themes
 from .catalog import MAX_CELL, MAX_ROWS, TIMEOUT, Catalog
-from .clean import Locale
-from .kinds import Currency
+from .clean import Locale, marks_of
+from .money import Currency
 from .spec import REFERENCE, Spec, parse_spec
 from .util import ToolError, column_kind
 
@@ -100,7 +100,7 @@ def open_sources(paths: list[str], sheet: str | None = None, header_row: int | N
         path = access.source(p)
         _checked_files.get().append(path)
         sheets = reader.read(path)
-        currencies = ", ".join(sorted(formats.currencies(path) or ()))
+        currencies = formats.currencies(path) or {}
         if sheet:
             if sheet not in sheets:
                 raise ToolError(f"sheet '{sheet}' missing in {path.name}. Available: {', '.join(sheets)}")
@@ -112,7 +112,7 @@ def open_sources(paths: list[str], sheet: str | None = None, header_row: int | N
             if name and name != CATALOG.loaded.get(source) and name.lower() in CATALOG.names():
                 raise ToolError(f"table name '{name}' is already taken – choose another name")
             try:
-                df, hr, log = table.build(rows, header_row, locale)
+                df, hr, log = table.build(rows, header_row, locale, currencies.get(sheet_name))
                 tname = name or CATALOG.loaded.get(source) or CATALOG.free_name(
                     path.stem if len(sheets) == 1 and not sheet else f"{path.stem}_{sheet_name}")
                 columns = CATALOG.add_table(tname, df)
@@ -120,12 +120,15 @@ def open_sources(paths: list[str], sheet: str | None = None, header_row: int | N
                 tables.append({"file": str(path), "sheet": sheet_name, "skipped": str(e)})
                 continue
             CATALOG.loaded[source] = tname
+            marks = {header: marks_of(header, log) for header in df.columns}
             tables.append({
                 "table": tname, "file": str(path), "sheet": sheet_name, "header_row": hr, "rows": len(df),
-                "columns": [{"name": col, "original": orig, "kind": column_kind(orig, df[orig]),
+                "columns": [{"name": col, "original": orig, "kind": column_kind(orig, df[orig], bool(marks[orig])),
                              "sample": [str(v)[:MAX_CELL] for v in df[orig].dropna().head(3)]}
                             for col, orig in columns.items()],
-                "notes": log + ([f"amounts in the file are formatted in {currencies}"] if currencies else []),
+                "notes": log + [f"currency left open{choice}" for mark in sorted(set().union(*marks.values()))
+                                if (choice := money.choices(mark))]
+                + ([reader.XLS_NOTE] if path.suffix.lower() == ".xls" else []),
             })
     return {"tables": tables}
 
@@ -240,9 +243,9 @@ def beautify_workbook(path: str, output: str, theme: str = "corporate", locale: 
     or becomes visible (hidden rows, charts) – if the header row is wrong, change header_row in the spec
     and call build_report.
     locale (de, en-GB, en-US): language of the file, for reading its numbers and dates (see open_sources) and for the
-    result; without it German. currency (EUR, USD, GBP): symbol shown for amounts, nothing is converted.
-    Without it the currency of the file, if it has exactly one; several, or an xls/ods file, are reported in notes (then
-    ask the user and set currency).
+    result; without it German. currency (ISO code like EUR, USD, CHF): shown for amounts, nothing is converted.
+    Without it the currency of the file, if it has exactly one; several, one that its symbol leaves open (kr, ¥, Rs), or
+    an xls/ods file, are reported in notes (then ask the user and set currency).
     output: <approved folder>/Ausgabe/<name>.xlsx; the generated spec is saved next to it as <name>.yaml and returned –
     for adjustments (sheet, total, highlight: column → data_bar or negative_red) edit it and call build_report."""
     if theme not in themes.available():  # check first, then read
@@ -252,7 +255,8 @@ def beautify_workbook(path: str, output: str, theme: str = "corporate", locale: 
     _checked_files.get().extend([source, target])
     text, notes = beautify.describe(source, theme, locale, currency)
     result = report.build(parse_spec(text), target, text, _checked_files.get())
-    result["notes"] = notes + result["notes"]
+    said = "\n".join(notes)  # the build repeats what it finds doubtful in the sources
+    result["notes"] = notes + [n for n in result["notes"] if n.partition(": ")[2] not in said or ": " not in n]
     return {"report": str(target), "spec": str(target.with_suffix(".yaml")), "description": text, **result}
 
 

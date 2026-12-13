@@ -14,13 +14,13 @@ from pathlib import Path
 import yaml
 from python_calamine import CalamineError, CalamineWorkbook, PasswordError, SheetVisibleEnum, XmlError, ZipError
 
-from . import formats, reader, table
+from . import formats, money, reader, table
 from .catalog import Catalog
-from .clean import Locale, converted_from
+from .clean import Locale, marks_of
 from .formulas import quote
-from .kinds import SYMBOLS, Currency
+from .money import Currency
 from .spec import MAX_ITEMS, MAX_TEXT, SHEET_FORBIDDEN
-from .util import ToolError, numbered
+from .util import ToolError, named_currency, numbered
 
 _HIDDEN = re.compile(rb"<(?:\w+:)?(?:row|col)\b[^<>]*\bhidden=\"(?:1|true)\"")
 _EXTRAS = {"xl/charts/": "Charts", "xl/media/": "Images", "xl/pivotTables/": "Pivot tables",
@@ -34,7 +34,8 @@ def describe(path: Path, theme: str, locale: Locale | None = None, currency: Cur
     catalog = Catalog()  # only for the SQL names, as report.build assigns them when loading
     sheets = reader.read(path)  # first: the size limits apply before anything else opens the file
     hidden, notes = _hidden_sheets(path), _lost(path)
-    sources, datasets, sheet_names, currencies = {}, {}, set(), formats.currencies(path) or set()
+    sources, datasets, sheet_names, currencies = {}, {}, set(), set()
+    cell_formats = formats.currencies(path) or {}
     for sheet, rows in sheets.items():
         if sheet in hidden:
             notes.append(f"Sheet '{sheet}' is hidden – not carried over")
@@ -43,12 +44,12 @@ def describe(path: Path, theme: str, locale: Locale | None = None, currency: Cur
             notes.append(f"more than {MAX_ITEMS} sheets – sheet '{sheet}' and all after it not carried over")
             break
         try:
-            df, header_row, log = table.build(rows, locale=locale)  # log starts with the header row
+            df, header_row, log = table.build(rows, None, locale, cell_formats.get(sheet))  # log starts with the header row
         except ToolError as e:
             notes.append(f"Sheet '{sheet}' skipped: {e}")
             continue
         notes.append(f"Sheet '{sheet}': " + "; ".join(log))
-        currencies |= {code for code in SYMBOLS if converted_from(code) in notes[-1]}
+        currencies |= {mark for c in df.columns if not named_currency(c) for mark in marks_of(c, log)}
         taken = {*datasets, *sources}
         name = numbered(catalog.sql_name(sheet)[:18], lambda n, taken=taken: n in taken or f"{n}_q" in taken, "_")  # ≤ 24 chars
         columns = catalog.sql_columns(df.columns)  # SQL name → header in the source
@@ -62,10 +63,13 @@ def describe(path: Path, theme: str, locale: Locale | None = None, currency: Cur
         sheet_names.add(datasets[name]["sheet"].casefold())
     if not datasets:
         raise ToolError(f"'{path.name}': no visible sheet with data found")
+    currencies = money.merged(currencies)
     if not currency and len(currencies) == 1:
-        currency = currencies.pop()
-        if currency != "EUR":
-            notes.append(f"amounts are shown in {currency}, as in the source")
+        mark = currencies.pop()
+        currency = "USD" if mark == "$" else mark if mark in money.DECIMALS else None  # kr, ¥, Rs: report.build asks
+        if currency and currency != "EUR":
+            notes.append(f"amounts are shown in {currency}, as in the source"
+                         + (" (which only says $ – for another dollar set currency)" if mark == "$" else ""))
     spec = {"title": path.stem, "theme": theme, "locale": "en" if locale in ("en-GB", "en-US") else "de",
             **({"currency": currency} if currency else {}), "sources": sources, "datasets": datasets}
     text = yaml.safe_dump(spec, allow_unicode=True, sort_keys=False, width=1000)

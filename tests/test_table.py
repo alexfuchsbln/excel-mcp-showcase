@@ -94,3 +94,20 @@ def test_empty_headers_follow_the_language():
     rows = [["Region", None], ["North", 1]]
     assert list(build(rows, 1, "en-US")[0].columns) == ["Region", "Column 2"]
     assert list(build(rows, 1)[0].columns) == ["Region", "Spalte 2"]
+
+
+def test_error_cells_are_reported_with_their_place():
+    """A sum over a column with #DIV/0! silently came out too small."""
+    rows = [["Region", "Umsatz"], ["Nord", 10], ["Süd", "#DIV/0!"], ["West", "#NV"], ["Summe", "#DIV/0!"]]
+    df, _, log = build(rows)
+    assert df["Umsatz"].tolist()[0] == 10 and df["Umsatz"].isna().sum() == 2
+    assert any(line.startswith("2 error cells (like #DIV/0!) read as empty ('Umsatz': row 3, 4)") for line in log)
+    assert rows[2][1] == "#DIV/0!"  # the rows are used again for a second source
+
+
+@pytest.mark.parametrize("first,doubtful", [
+    ("Summe Consulting GmbH", True), ("Summe", False), ("Zwischensumme Nord", False), ("Summe Nord AG", False),  # Nord AG: above
+])
+def test_removed_row_that_may_be_a_name_is_reported(first, doubtful):
+    _, _, log = build([["Kunde", "Umsatz"], ["Nord AG", 1], [first, 5]])
+    assert any("may be names" in line and f"'{first}' (row 3)" in line for line in log) == doubtful

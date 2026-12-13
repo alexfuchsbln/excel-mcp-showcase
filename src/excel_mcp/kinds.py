@@ -3,9 +3,9 @@ categories that Excel would compare differently from SQL."""
 from __future__ import annotations
 
 import re
-from typing import Literal
 
-from .util import ToolError, tokenize
+from . import money
+from .util import ToolError
 
 FAMILIES = {  # kind of an SQL type; other types (list, time, interval …) are no use for calculations or as categories
     "number": re.compile(r"U?(TINY|SMALL|BIG|HUGE)?INT(EGER)?|FLOAT|DOUBLE|REAL|DECIMAL(\(\d+,\d+\))?"),
@@ -15,21 +15,12 @@ FAMILIES = {  # kind of an SQL type; other types (list, time, interval …) are 
     "boolean": re.compile(r"BOOLEAN"),
 }
 TEMPORAL = ("date", "timestamp")
-Currency = Literal["EUR", "USD", "GBP"]
-SYMBOLS: dict[Currency, str] = {"EUR": "€", "USD": "$", "GBP": "£"}
 NUMBER_FORMATS = {"int": "#,##0", "number": "#,##0.00", "percent": "0.0%",
                   "delta_pct": "+0.0%;[Red]-0.0%;0.0%", "id": "0", "text": "@"}  # currency and date: Writer.number_format
 KIND_TO_FORMAT = {"currency": "currency", "percent": "percent", "int": "int", "id": "id", "date": "date"}  # otherwise number
 _MONTHS = ("januar|january|jan|februar|february|feb|märz|march|mär|mrz|mar|april|apr|mai|may|juni|june|jun|juli|july|"
            "jul|august|aug|september|sept|sep|oktober|october|okt|oct|november|nov|dezember|december|dez|dec")
 _TRUTH = ("true", "false", "wahr", "falsch")
-
-
-def named_currency(column: str) -> Currency | None:
-    """'Amount USD' and 'Revenue ($)' → 'USD'; None without or with several ('EUR/USD')."""
-    tokens = tokenize(column)
-    found = {code for code, symbol in SYMBOLS.items() if code.lower() in tokens or symbol in tokens}
-    return found.pop() if len(found) == 1 else None
 
 
 def family(sql_type: str) -> str | None:
@@ -41,7 +32,7 @@ def _like_number(text: str) -> bool:
     """Does Excel's criteria parser read the text as a number, date or time? Digits with separators, parentheses,
     exponent or month names: 2026-01, 01/2026, Jan 2026, 1/2, 12:30, 2 PM, (5), +5, 3e5 – not "+1+1"."""
     rest = re.sub(rf"(?i)\b({_MONTHS}|[ap]m)\b|(?<=\d)e[+-]?(?=\d)", "", text.strip())
-    return bool(re.search(r"\d", rest) and re.fullmatch(r"\+?[\d\s.,:/()\-%€$£]+", rest))
+    return bool(re.search(r"\d", rest) and re.fullmatch(rf"\+?[\d\s.,:/()\-%{money.SIGNS}]+", rest))
 
 
 def check_categories(categories: list, by: str) -> None:

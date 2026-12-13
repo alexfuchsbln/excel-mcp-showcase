@@ -11,7 +11,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 
 from . import formulas, themes
 from .clean import Locale
-from .kinds import Currency
+from .money import Currency
 from .util import ToolError
 
 MAX_TEXT = 100_000  # characters per description
@@ -250,10 +250,11 @@ REFERENCE = """Report description (YAML) for build_report.
 
 - title: title at the top of every report sheet.
 - theme: corporate (default), emerald or minimal. locale: de (default) or en – labels, date and number format.
-- currency: EUR (default), USD or GBP – the symbol shown for amounts (format currency); nothing is converted. A
-  currency in the column name wins (amount_usd, "Amount GBP"). If cells or texts of a source are in
-  another currency, build_report says so in notes. Never add up different currencies: convert or separate them in the
-  SQL.
+- currency: EUR (default) or any other ISO code (USD, CHF, JPY …) – symbol and decimals of amounts (format currency);
+  nothing is converted. A currency in the column name wins (amount_usd, "Amount GBP"; where the code may mean
+  something else, put it in brackets: "Q1 (SEK)"). If cells or texts of a source are in another currency, or in one that its symbol
+  leaves open ($, kr, ¥, Rs), build_report says so in notes. Never add up different
+  currencies: separate them or convert them in the SQL (join a source with exchange rates).
 - sources: name → file (absolute path in an approved folder), with sheet if the file has several sheets, optional
   header_row and locale (de, en-GB or en-US: how the file writes numbers and dates as text – give the same one as in
   open_sources). Read as with open_sources; the name is the SQL table. Tables and datasets from the session
