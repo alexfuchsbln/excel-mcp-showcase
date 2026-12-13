@@ -75,7 +75,7 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/pytest -q                                        # all tests incl. attack tests; also run on GitHub for every change
 .venv/bin/excel-mcp approve ~/Reporting                    # approve a folder – terminal only, confirm with "yes"
 claude mcp add excel -- "$PWD/.venv/bin/excel-mcp" serve   # Claude Code; other CLIs: same command with "serve"
-.venv/bin/excel-mcp build ~/Reporting/Ausgabe/report.yaml  # rebuild a report without AI
+.venv/bin/excel-mcp build ~/Reporting/Ausgabe/report.yaml  # rebuild a report without AI; prints the same notes
 .venv/bin/python -m evals.run --runs 3                     # evals; uses your Claude subscription quota
 ```
 

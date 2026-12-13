@@ -185,8 +185,6 @@ def build_report(spec: str, output: str) -> dict:
     target = access.output(output)
     _checked_files.get().append(target)
     result = report.build(parsed, target, spec, _checked_files.get())
-    if target.with_suffix(".pdf").exists():
-        result["notes"].append(f"{target.with_suffix('.pdf').name} still shows the old state – call export_pdf again")
     return {"report": str(target), "spec": str(target.with_suffix(".yaml")), **result}
 
 

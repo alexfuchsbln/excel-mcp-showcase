@@ -57,7 +57,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _build(spec_file: Path) -> int:
-    """Rebuilds the report next to its spec (same rules as build_report, including the check)."""
+    """Rebuilds the report next to its spec (same rules as build_report, including the check and the notes)."""
     from . import report  # imported here: loads DuckDB and XlsxWriter
     from .spec import parse_spec
     files: list[Path] = []
@@ -69,13 +69,16 @@ def _build(spec_file: Path) -> int:
         parsed = parse_spec(text)
         target = access.output(str(spec_file.resolve().with_suffix(".xlsx")))
         files.append(target)
-        check = report.build(parsed, target, text, files)["check"]
+        result = report.build(parsed, target, text, files)
     except ToolError as e:
         audit.record("build", files, ok=False, note=audit.kind(e))
         raise
     audit.record("build", files)
+    check = result["check"]
     state = "recalculated with LibreOffice" if check["recalculated"] else "structure checked only (LibreOffice missing)"
     print(f"{target}: {check['formulas']} formulas, {state}")
+    for note in result["notes"]:  # quotes source files: a control character must not steer the terminal
+        print("Note: " + "".join(c if c.isprintable() else " " for c in note))
     return 0
 
 

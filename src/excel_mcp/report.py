@@ -32,6 +32,8 @@ def build(spec: Spec, target: Path, text: str, checked: list[Path] | None = None
             raise ToolError("Check formula = SQL failed, report not written:\n" + "\n".join(problems))
     with access.replacing(target.with_suffix(".yaml")) as tmp:
         tmp.write_text(f"{access.YAML_MARKER}\n{access.without_marker(text)}\n", encoding="utf-8")
+    if target.with_suffix(".pdf").exists():
+        writer.notes.append(f"{target.with_suffix('.pdf').name} still shows the old state – call export_pdf again")
     return {"sheets": writer.sheet_names, "check": check, "notes": writer.notes}
 
 

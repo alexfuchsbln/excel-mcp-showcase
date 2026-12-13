@@ -87,6 +87,26 @@ def test_build_rebuilds_without_ai(tmp_path, monkeypatch, capsys):
     assert rebuilt.count(access.YAML_MARKER) == 1 and access.YAML_MARKERS[1] not in rebuilt  # one, current marker
 
 
+def test_build_prints_the_notes(tmp_path, monkeypatch, capsys):
+    """The same notes as build_report, one line each – text from a source file cannot steer the terminal."""
+    from excel_mcp import report, spec
+    monkeypatch.setattr(access, "HOME", tmp_path / "home")
+    data = tmp_path / "daten"
+    data.mkdir()
+    access.add_root(data)
+    (data / "a.csv").write_text("Kunde;Umsatz\nNord AG;10\nSüd AG;#DIV/0!\nSumme \x1b[2JConsulting\x9b GmbH;5\n", encoding="utf-8")
+    text = f"title: x\nsources: {{s: {{path: {data / 'a.csv'}}}}}\ndatasets: {{d: {{sql: SELECT * FROM s}}}}\n"
+    target = access.output(str(data / "Ausgabe" / "x.xlsx"))
+    expected = report.build(spec.parse_spec(text), target, text)["notes"]
+    target.with_suffix(".pdf").write_bytes(b"old")
+
+    assert cli.main(["build", str(target.with_suffix(".yaml"))]) == 0
+    _result, *notes = capsys.readouterr().out.splitlines()
+    assert len(notes) == len(expected) + 1 and all(n.startswith("Note: ") and n.isprintable() for n in notes)
+    assert any("Consulting" in n for n in notes) and any("1 error cells" in n for n in notes)
+    assert "x.pdf still shows the old state" in notes[-1]
+
+
 def test_build_refuses_foreign_spec(tmp_path, monkeypatch, capsys):
     """A spec without marker (not created by excel-mcp) is not replaced – and the failure is logged."""
     from .samples import build_samples
