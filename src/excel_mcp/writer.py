@@ -1,5 +1,5 @@
 """Write the workbook (XlsxWriter): report sheets with KPI tiles, tables and charts (blocks of a row side by side),
-then the data sheets (data_sheet.py).
+then the data sheets (data_sheet.py) and, if needed, the notes sheet (doubts.py).
 
 Security: text never becomes a formula or link (workbook options, write_string only); formulas come only from
 formulas.py, each with the value from SQL as its cached value (`expected` for the check). Categories that Excel
@@ -16,7 +16,7 @@ import pandas as pd
 import xlsxwriter
 from xlsxwriter.utility import xl_col_to_name, xl_rowcol_to_cell
 
-from . import access, charts, data_sheet, formulas, money, reader, themes
+from . import access, charts, data_sheet, doubts, formulas, money, reader, themes
 from .catalog import Catalog
 from .formulas import quote
 from .kinds import KIND_TO_FORMAT, NUMBER_FORMATS, TEMPORAL, check_categories, family
@@ -92,6 +92,7 @@ class Writer:
         self.expected: dict[tuple[str, str], object] = {}
         self.tables: dict[str, charts.TableCells] = {}  # id → position of the table, for charts
         self.notes: list[str] = []
+        self.doubts: list[tuple[str, doubts.Doubt]] = []  # (what it concerns, doubt): for the notes sheet
         self.totals: set[str] = set()  # datasets whose data sheet got a totals row
 
     def _fetch(self, name: str, sheet: str) -> None:
@@ -127,6 +128,8 @@ class Writer:
             self._report_sheet(sheet)
         for name in self.spec.datasets:
             data_sheet.write(self, name)
+        if self.doubts:
+            doubts.write(self)
         self.wb.close()
 
     def page(self, ws, landscape: bool) -> None:
@@ -269,7 +272,7 @@ class Writer:
             widths[c] = max(widths.get(c, 0), WIDTH, _number_width(value, big["num_format"]))  # font twice as large, two columns
         return 2
 
-    def _categories(self, tbl: Table, sources: list) -> list:
+    def _categories(self, sheet: str, tbl: Table, sources: list) -> list:
         """Categories of all datasets used, in order of appearance; NULL is counted, not shown."""
         seen: dict = {}
         empty = 0
@@ -291,14 +294,18 @@ class Writer:
         if not seen:
             raise ToolError(f"Table by '{tbl.by}' has no categories (all values empty)")
         if empty:
-            self.notes.append(f"Table by '{tbl.by}': {empty} rows without a category are not included")
+            doubt = doubts.Doubt(f"Table by '{tbl.by}': {empty} rows without a category are not included",
+                                 de=f"Tabelle nach '{tbl.by}': Zeilen ohne Kategorie fehlen darin (Anzahl: {empty})",
+                                 en=f"Table by '{tbl.by}': rows without a category are missing from it (number: {empty})")
+            self.notes.append(doubt)
+            self.doubts.append((sheet, doubt))
         categories = list(seen)
         check_categories(categories, tbl.by)
         return sorted(categories) if tbl.sort == "name" else categories
 
     def _table(self, ws, row: int, col: int, tbl: Table, widths: dict) -> int:
         sources = [v for v in tbl.values if v.data]
-        categories = self._categories(tbl, sources)
+        categories = self._categories(ws.name, tbl, sources)
         cached = {}
         for v in sources:
             if v.column:

@@ -12,18 +12,21 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import access, formats, money, pdf, reader, table, validate
+from . import access, doubts, formats, money, pdf, reader, table, validate
 from .catalog import MAX_ROWS, Catalog
 from .clean import marks_of
+from .doubts import Doubt
 from .spec import Spec
 from .util import ToolError, named_currency, unique_headers, unsure_codes
-from .writer import Writer, sheet_names
+from .writer import Writer
 
 
 def build(spec: Spec, target: Path, text: str, checked: list[Path] | None = None) -> dict:
     """Builds the report at target (checked via access.output) and puts the description next to it – only if the
     check formula = SQL passes. checked collects the checked source files, even if the build fails."""
     writer = _writer(spec, [] if checked is None else checked)
+    if not validate.soffice():
+        writer.doubts.append(("Report", doubts.NOT_RECALCULATED))
     with access.replacing(target) as tmp:
         writer.write(tmp)
         check = _with_data(validate.compare(tmp, writer.expected), tmp, writer)
@@ -46,11 +49,11 @@ def check(spec: Spec, target: Path, checked: list[Path]) -> dict:
 def preview(spec: Spec, target: Path, sheet: str | None, checked: list[Path]) -> tuple[bytes, str, list[str], list[str]]:
     """PNG of a sheet (freshly built), plus sheet, all sheets and notes. Of data sheets and tables only the first
     MAX_ROWS rows: the AI never sees more rows at once than with query."""
-    names = sheet_names(spec)
-    sheet = sheet or names[0]
-    if sheet not in names:  # before the build
-        raise ToolError(f"Sheet '{sheet}' missing. Available: {', '.join(names)}")
     with _fresh(spec, checked, MAX_ROWS) as (path, writer):
+        names = writer.sheet_names  # only the build knows whether there is a notes sheet
+        sheet = sheet or names[0]
+        if sheet not in names:
+            raise ToolError(f"Sheet '{sheet}' missing. Available: {', '.join(names)}")
         notes = writer.notes + ([] if _current(target, writer)["ok"] else [
             "the report file no longer matches today's sources – the preview shows today's state; "
             "rebuild with build_report"])
@@ -74,10 +77,12 @@ def export_pdf(spec: Spec, target: Path, checked: list[Path]) -> Path:
 
 
 def _writer(spec: Spec, checked: list[Path], visible_rows: int | None = None) -> Writer:
-    """Read sources like open_sources (each file once), create datasets as views. Into the notes: what may have
-    changed numbers while reading (table.DOUBTS) and currencies of the sources that the report does not show.
+    """Read sources like open_sources (each file once), create datasets as views. Into the notes and onto the notes sheet:
+    what may have changed numbers while reading (doubts.py) and currencies of the sources that the report does not show.
     visible_rows: see Writer (preview)."""
     catalog, notes, found, amounts = Catalog(), [], [], set()  # found: (source, SQL name, header, mark, in the name?)
+    said: list[tuple[str, Doubt]] = []  # with the source
+    places = {name: Path(src.path).name + (f" · {src.sheet}" if src.sheet else "") for name, src in spec.sources.items()}
     files: dict[Path, tuple] = {}  # sheets and currencies of the cell formats
     for name, src in spec.sources.items():
         path = access.source(src.path)
@@ -89,9 +94,9 @@ def _writer(spec: Spec, checked: list[Path], visible_rows: int | None = None) ->
             raise ToolError(f"Source '{name}': {path.name} has several sheets – set sheet ({', '.join(sheets)})")
         rows = sheets[src.sheet] if src.sheet else next(iter(sheets.values()))
         df, _, log = table.build(rows, src.header_row, src.locale, (currencies or {}).get(src.sheet or next(iter(sheets))))
-        notes += [f"Source '{name}': {line}" for line in log if any(doubt in line for doubt in table.DOUBTS)]
+        said += [(name, line) for line in log if isinstance(line, Doubt)]
         if path.suffix.lower() == ".xls":
-            notes.append(f"Source '{name}': {reader.XLS_NOTE}")
+            said.append((name, reader.XLS_NOTE))
         for sql, header in catalog.add_table(name, df).items():
             named = named_currency(header)
             marks = {named} if named else marks_of(header, log)
@@ -106,29 +111,38 @@ def _writer(spec: Spec, checked: list[Path], visible_rows: int | None = None) ->
     for name, dataset in spec.datasets.items():
         catalog.define(name, dataset.sql)
     writer = Writer(spec, catalog, amounts, visible_rows)
-    notes += _foreign(found, spec.currency, {c: named_currency(c) for columns in writer.columns.values() for c in columns}, catalog)
+    said += _foreign(found, spec.currency, {c: named_currency(c) for columns in writer.columns.values() for c in columns}, catalog)
     if spec.locale == "en" and "currency" not in spec.model_fields_set:
         notes.append("currency is not set – amounts are shown in EUR")
-    writer.notes += notes
+    writer.notes += [f"Source '{source}': {doubt}" for source, doubt in said] + notes
+    writer.doubts += [(places[source], doubt) for source, doubt in said]  # for people: file instead of the name in the spec
     return writer
 
 
-def _foreign(found: list[tuple], currency: str, shown: dict[str, str | None], catalog: Catalog) -> list[str]:
-    """Notes on amounts of the sources that the report shows in another currency. shown: its columns → currency in the name."""
+def _foreign(found: list[tuple], currency: str, shown: dict[str, str | None], catalog: Catalog) -> list[tuple[str, Doubt]]:
+    """(source, doubt) for amounts of the sources that the report shows in another currency. shown: its columns → currency in the name."""
     others: dict[tuple[str, str], list[str]] = {}
-    notes = []
+    said = []
     for source, sql, header, mark, named in found:
         if money.fits(mark, currency) or any(code and money.fits(mark, code) and (named or catalog.sql_name(c).startswith(sql))
                                              for c, code in shown.items()):
             continue
         if named is None:
-            notes.append(f"Source '{source}': '{header}' is not shown in {mark}, which may mean something else – if it is the "
-                         f'currency, name the column "… ({mark})" in the SQL')
+            said.append((source, Doubt(
+                f"'{header}' is not shown in {mark}, which may mean something else – if it is the currency, name the column "
+                f'"… ({mark})" in the SQL',
+                de=f"'{header}': {mark} kann eine Währung sein – der Report zeigt sie nicht an",
+                en=f"'{header}': {mark} may be a currency – the report does not show it")))
         else:
             others.setdefault((source, mark), []).append(header)
-    return notes + [f"Source '{source}': amounts in {mark} ({', '.join(columns[:5])}), but the report shows {currency} – set "
-                    f"currency{money.choices(mark)}, put {mark} into the column name or convert in the SQL"
-                    for (source, mark), columns in others.items()]
+    for (source, mark), headers in others.items():
+        columns = ", ".join(headers[:5])
+        said.append((source, Doubt(
+            f"amounts in {mark} ({columns}), but the report shows {currency} – set currency{money.choices(mark)}, put {mark} into "
+            "the column name or convert in the SQL",
+            de=f"Beträge in {mark} ({columns}), der Report zeigt {currency} – richtig nur, wenn sie umgerechnet wurden",
+            en=f"amounts in {mark} ({columns}), but the report shows {currency} – right only if they were converted")))
+    return said
 
 
 @contextmanager

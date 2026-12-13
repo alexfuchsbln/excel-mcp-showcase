@@ -180,7 +180,8 @@ def build_report(spec: str, output: str) -> dict:
     Own earlier reports are replaced, foreign files never. The sources are read afresh (independent of
     this session). Before replacing, every formula is recalculated and compared with the value from SQL; on
     differences the old report stays and the differences are returned as an error. Without LibreOffice only the
-    structure is checked (check.recalculated: false)."""
+    structure is checked (check.recalculated: false). What may be missing or wrong in the numbers is in notes and, for
+    people, on a last sheet "Hinweise"/"Notes" – only if there is something to say."""
     parsed = parse_spec(spec)  # check first, then create Ausgabe/
     target = access.output(output)
     _checked_files.get().append(target)

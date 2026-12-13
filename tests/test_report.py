@@ -107,7 +107,7 @@ def test_source_text_never_becomes_a_formula(built, samples, tmp_path, structure
 def test_english_labels(built, structure_only):
     path, _ = built(locale="en")
     wb = load_workbook(path)
-    assert wb.sheetnames == ["Übersicht", "Data ist", "Data plan"]
+    assert wb.sheetnames == ["Übersicht", "Data ist", "Data plan", "Notes"]  # not recalculated: says so
     assert "Total" in [c.value for row in wb["Übersicht"].iter_rows() for c in row]
 
 

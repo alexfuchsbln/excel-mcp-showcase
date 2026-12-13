@@ -17,6 +17,7 @@ from pathlib import Path
 from python_calamine import CalamineError, CalamineWorkbook, PasswordError, XmlError, ZipError
 
 from . import extent
+from .doubts import Doubt
 from .util import MAX_TEXT, ToolError
 
 MAX_CELLS = 2_000_000
@@ -24,7 +25,10 @@ MAX_COLUMNS = 1000
 SAMPLE = 64 * 1024  # characters of a CSV file that decide its delimiter
 _ONE_VALUE = re.compile(r"[^,]+, [^,]+|-?[\d.]+,\d+\D*")  # "Meier, Hans" or "1,50 EUR" in a file with a single column
 ERROR = "#ERROR!"  # an error cell of an xlsx/xlsm file, whichever error it is; table.py reports it
-XLS_NOTE = "error cells (#DIV/0! …) of .xls files cannot be told from empty ones – if in doubt, save the file as .xlsx"
+XLS_NOTE = Doubt("error cells (#DIV/0! …) of .xls files cannot be told from empty ones – if in doubt, save the file as .xlsx",
+                 de="Fehlerzellen (#DIV/0! …) sind in .xls-Dateien nicht von leeren zu unterscheiden – hinter leeren Zellen können "
+                    "fehlende Zahlen stecken",
+                 en="error cells (#DIV/0! …) of .xls files cannot be told from empty ones – numbers may be missing behind empty cells")
 MAX_UNPACKED = 300 * 1024 * 1024  # unpacked size of an xlsx/ods; a sheet with 2 million cells needs about 150 MB
 
 

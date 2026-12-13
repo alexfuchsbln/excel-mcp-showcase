@@ -16,6 +16,7 @@ from typing import Literal
 import pandas as pd
 
 from . import money
+from .doubts import Doubt
 from .util import is_amount
 
 Locale = Literal["de", "en-GB", "en-US"]
@@ -217,7 +218,10 @@ def _converted(column: pd.Series, locale: Locale | None, amounts: bool) -> tuple
         note, reading = f"{len(texts)} " + converted_from(*currencies), "English" if decimal == "." else "German"
         ambiguous = not marks and bool(used) and decimals != 0
     if ambiguous and not locale:
-        note += f", read as {reading} – {AMBIGUOUS}"
+        note = Doubt(f"{note}, read as {reading} – {AMBIGUOUS}",
+                     de="mehrdeutige Schreibweise (wie 1,234 oder 01/02/2026), "
+                        f"{'deutsch' if reading == 'German' else 'englisch'} gelesen – ist das falsch, sind es auch die Werte",
+                     en=f"ambiguous notation (like 1,234 or 01/02/2026), read as {reading} – if that is wrong, so are the values")
     return column.map(lambda v: values[v] if isinstance(v, str) else v), note
 
 
@@ -267,6 +271,7 @@ def clean_dataframe(df: pd.DataFrame, locale: Locale | None = None) -> tuple[pd.
             if pd.api.types.is_float_dtype(converted) and (converted.dropna() % 1 == 0).all() and converted.abs().max() < 2**63:
                 converted = converted.astype("Int64")  # 10023 instead of 10023.0
         if note:
-            log.append(f"'{col}': {note}")
+            place = f"'{col}': "
+            log.append(note.at(place) if isinstance(note, Doubt) else place + note)
         df.isetitem(i, converted)
     return df.reset_index(drop=True), log

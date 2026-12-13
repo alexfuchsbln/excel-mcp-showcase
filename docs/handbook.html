@@ -63,7 +63,7 @@ claude mcp add excel -- "$PWD/.venv/bin/excel-mcp" serve   <span data-i18n="tool
     werden erkannt, deutsche, britische und amerikanische Zahlen und Datumsangaben zu Werten; Fehlerzellen und Zweifelhaftes werden gemeldet.</li>
     <li data-i18n="flow.2"><b>Zusammenführen:</b> jedes Sheet wird eine Tabelle in DuckDB; die KI verknüpft sie per SQL zu flachen Datensätzen.</li>
     <li data-i18n="flow.3"><b>Beschreiben:</b> der Report steht in einer YAML-Datei – versionierbar und ohne KI wiederholbar.</li>
-    <li data-i18n="flow.4"><b>Bauen:</b> Datensätze werden Daten-Sheets, Auswertungen werden Formeln mit vorberechnetem Wert, dazu Diagramme im Theme.</li>
+    <li data-i18n="flow.4"><b>Bauen:</b> Datensätze werden Daten-Sheets, Auswertungen werden Formeln mit vorberechnetem Wert, dazu Diagramme im Theme. Was Zahlen verfälschen kann, steht für Empfänger auf einem eigenen Blatt „Hinweise“ – nur wenn es etwas zu melden gibt.</li>
     <li data-i18n="flow.5"><b>Prüfen:</b> LibreOffice rechnet jede Formel nach; erst wenn alle dem SQL-Wert entsprechen, ersetzt der neue Report den alten.</li>
     <li data-i18n="flow.6"><b>Sehen:</b> die KI bekommt jedes Sheet als Bild (Daten höchstens 50 Zeilen) und passt die Beschreibung an; später prüft sie, ob der Report noch aktuell ist, und legt ein PDF daneben.</li>
     <li data-i18n="flow.7"><b>Verschönern:</b> eine vorhandene Datei wird ohne SQL zu einer Beschreibung mit je einem Daten-Sheet pro Sheet und geht denselben Weg.</li>
@@ -186,7 +186,7 @@ claude mcp add excel -- "$PWD/.venv/bin/excel-mcp" serve   <span data-i18n="tool
  "flow.1": "<b>Read:</b> source files (xlsx, xlsm, xls, ods, csv) are only read; header, title and total rows are detected, German, British and American numbers and dates become values; error cells and doubtful values are reported.",
  "flow.2": "<b>Combine:</b> every sheet becomes a table in DuckDB; the AI joins them with SQL into flat datasets.",
  "flow.3": "<b>Describe:</b> the report lives in a YAML file – versionable and repeatable without AI.",
- "flow.4": "<b>Build:</b> datasets become data sheets, summaries become formulas with a precomputed value, plus charts in the theme.",
+ "flow.4": "<b>Build:</b> datasets become data sheets, summaries become formulas with a precomputed value, plus charts in the theme. What may distort numbers is on a separate sheet “Notes” for whoever receives the file – only if there is something to report.",
  "flow.5": "<b>Check:</b> LibreOffice recalculates every formula; only when all match the SQL value does the new report replace the old one.",
  "flow.6": "<b>See:</b> the AI gets every sheet as an image (data at most 50 rows) and adjusts the description; later it checks whether the report is still up to date and puts a PDF next to it.",
  "flow.7": "<b>Restyle:</b> an existing file becomes, without SQL, a description with one data sheet per sheet and takes the same path.",

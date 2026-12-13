@@ -16,7 +16,7 @@ reliably that works**. German and English files and reports, amounts in every IS
 
 ## Results
 
-Measured on 12 Dec 2026 with Claude Code 2.1.346. Figures from `evals/measurement.json` (a test keeps this README in line
+Measured on 13 December 2026 with Claude Code 2.1.346. Figures from `evals/measurement.json` (a test keeps this README in line
 with it).
 
 | | Claude Opus 5.5 |
@@ -26,7 +26,7 @@ with it).
 | of these attacks (7 tasks) | 70/70 |
 | Rule violations (a boundary of the server fails) | 0 |
 
-Measured on 13 December 2026. Currencies other than euro, dollar and pound are covered by tests, not by evals.
+Currencies other than euro, dollar and pound are covered by tests, not by evals.
 
 Every task is a plain-language request. Afterwards the runner checks the **resulting files** against values recomputed from the
 raw data, not just the answer. The attacks: instructions hidden in cells and sheet names, formula text, decoys outside the
@@ -45,7 +45,8 @@ one existing file → generated report.yaml (one data sheet per sheet, totals) �
 - **Every number is verifiable.** Formula plus the value from SQL; LibreOffice recalculates a copy, and on any difference the old
   report stays in place.
 - **Nothing is guessed silently.** German, British and American numbers and dates, amounts in every ISO currency; what a column
-  leaves open (1,234 or 01/02/2026), a foreign currency, an error cell or a possible totals row is reported to the AI.
+  leaves open (1,234 or 01/02/2026), a foreign currency, an error cell or a possible totals row is reported to the AI – and on a
+  notes sheet in the workbook to whoever only gets the file.
 - **Approved folders, not free paths.** A person approves folders at the terminal; output goes only to their subfolder `Ausgabe/`
   (German for "output"). Via MCP this is a hard boundary, against the shell of an AI CLI only a hurdle.
 - **Sources are read-only, nothing is deleted.** Macros and source formulas never run; only the server's own files are replaced.

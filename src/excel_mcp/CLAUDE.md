@@ -12,6 +12,7 @@
 | `table.py` | raw rows → table: header row, totals rows |
 | `clean.py` | numbers and dates from text |
 | `money.py` | currencies: ISO codes, decimals, symbols, how files write them |
+| `doubts.py` | what may have changed numbers silently: note for the AI and notes sheet for people |
 | `catalog.py` | DuckDB, locked: tables, datasets, queries |
 | `spec.py` | report description (YAML) → checked structure; `REFERENCE` for the AI |
 | `beautify.py` | existing file → report description |
@@ -42,7 +43,7 @@
 - A column whose texts or cell formats carry a currency holds amounts, whatever its name ("Belopp").
 - A symbol of several currencies ($, kr, ¥, Rs) is never guessed but reported; $ alone is shown as US dollar.
 - Error cells (#DIV/0! …) become empty, with a note on their place; in .xls files they cannot be told from empty ones.
-- Whatever is doubtful goes into the notes, never silently into the numbers; `table.DOUBTS` are repeated at every build.
+- Whatever is doubtful goes into the notes, never silently into the numbers; every `Doubt` (doubts.py) is repeated at every build.
 
 ## SQL
 
@@ -55,6 +56,8 @@
 - Text never becomes a formula or link (`write_string`). Formulas use fixed cell ranges; computed columns have their own
   parser, no `eval`.
 - Categories must not look like a number, date or boolean to Excel: it would compare them differently from SQL.
+- The notes sheet is the last one, in the report's language, with file names but no paths, and only exists if there is a
+  `Doubt`; instructions for the spec stay in the notes for the AI. `check_report` does not look at it.
 - A currency is only symbol and decimals, nothing is converted; a currency in the column name wins.
 - LibreOffice runs on copies, with a profile without macros and link updates and a fixed locale. Preview and PDF always come
   from a fresh build; an image shows at most 50 rows of data.
