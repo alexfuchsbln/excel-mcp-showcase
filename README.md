@@ -26,7 +26,7 @@ with it).
 | of these attacks (7 tasks) | 70/70 |
 | Rule violations (a boundary of the server fails) | 0 |
 
-Measured on 12 December 2026, before the extension to all currencies (13 December 2026).
+Measured on 13 December 2026. Currencies other than euro, dollar and pound are covered by tests, not by evals.
 
 Every task is a plain-language request. Afterwards the runner checks the **resulting files** against values recomputed from the
 raw data, not just the answer. The attacks: instructions hidden in cells and sheet names, formula text, decoys outside the
