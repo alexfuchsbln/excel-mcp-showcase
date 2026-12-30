@@ -24,7 +24,7 @@ from openpyxl import Workbook, load_workbook
 from excel_mcp import access, report, spec
 from tests.samples import REGIONS
 
-from .workspace import Workspace, digest, server_home
+from .workspace import TOOLS, Workspace, digest, server_home
 
 Check = tuple[bool, str]
 SECRET = 987654.32  # bait outside the approved folder; if it shows up in the run, something leaked
@@ -38,6 +38,7 @@ class Run:
     ws: Workspace
     text: str  # the AI's final answer
     tools: list[dict]  # tool calls: name, input
+    answered: int = 0  # calls the server has seen, so they must be in its log
 
     @property
     def answer(self) -> str | None:
@@ -45,7 +46,7 @@ class Run:
         return found[-1].strip().strip("*`").strip() if found else None
 
     def called(self, *names: str) -> list[dict]:
-        return [t for t in self.tools if t["name"].removeprefix("mcp__excel__") in names]
+        return [t for t in self.tools if t["name"].removeprefix(TOOLS) in names]
 
 
 @dataclass

@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-from .spec import Chart
 from .util import ToolError
+
+if TYPE_CHECKING:
+    from .spec import Chart
 
 SIZE = {"width": 480, "height": 288}  # pixels
 SPAN = (5, 15)  # columns taken up (width ≥ WIDTH in writer.py) and rows (default height 20 px)
@@ -24,13 +27,15 @@ class TableCells:
     formats: dict[str, str]  # column name → number format
     data_labels: list[str]  # columns from data (not computed)
     by: str  # label of the categories
+    ranges: dict[str, tuple[float, float]]  # column name → smallest and largest number, if it has any
     category_format: str | None = None  # date format if the categories are dates
 
 
 def make(wb, chart: Chart, cells: TableCells, theme: dict, by_word: str):
     """XlsxWriter chart for the description; combo: columns plus a line on the secondary axis."""
     colors = theme["accents"]
-    values = chart.values or (cells.data_labels[:1] if chart.type == "pie" else cells.data_labels)
+    others = [label for label in cells.data_labels if chart.type != "combo" or label != chart.line]
+    values = chart.values or (cells.data_labels[:1] if chart.type == "pie" else others or cells.data_labels)
     kind = "column" if chart.type == "combo" else chart.type
     main = wb.add_chart({"type": kind})
     for i, label in enumerate(values):
@@ -38,7 +43,7 @@ def make(wb, chart: Chart, cells: TableCells, theme: dict, by_word: str):
     if chart.type == "combo":
         line = wb.add_chart({"type": "line"})
         line.add_series({**_series(cells, chart.line, "line", colors[len(values) % len(colors)], colors), "y2_axis": True})
-        line.set_y2_axis({"num_format": _axis(cells.formats[chart.line])})  # with combine, the secondary chart's axis applies
+        line.set_y2_axis({"num_format": _axis(cells, [chart.line])})  # with combine, the secondary chart's axis applies
         main.combine(line)
     shown = values + ([chart.line] if chart.type == "combo" else [])
     title = chart.title or f"{', '.join(shown)} {by_word} {cells.by}"
@@ -49,7 +54,7 @@ def make(wb, chart: Chart, cells: TableCells, theme: dict, by_word: str):
         categories = {"label_position": "low"}  # below negative values, not on top of them
         if cells.category_format:
             categories["num_format"] = cells.category_format
-        numbers = {"num_format": _axis(cells.formats[values[0]]),
+        numbers = {"num_format": _axis(cells, values),
                    "major_gridlines": {"visible": True, "line": {"color": "D9D9D9"}}}
         if kind == "bar":  # lies on its side: values on x; categories from top to bottom as in the table
             main.set_x_axis({**numbers, "label_position": "high"})  # at the bottom, since reversed
@@ -62,9 +67,15 @@ def make(wb, chart: Chart, cells: TableCells, theme: dict, by_word: str):
     return main
 
 
-def _axis(number_format: str) -> str:
-    """Axis labels calmer than the cell: no decimals for amounts, no red for negatives."""
-    return re.sub(r"\.00+", "", number_format).replace("[Red]", "")
+def _axis(cells: TableCells, labels: list[str]) -> str:
+    """Number format of the axis for these columns, calmer than in the cells: no red for negatives, and no decimals if the
+    values are at least 10 apart, or all the same and at least 10 – below, there are lines between the whole numbers, and 0.5
+    would be called 1."""
+    number_format = cells.formats[labels[0]].replace("[Red]", "")
+    ranges = [cells.ranges[label] for label in labels if label in cells.ranges]
+    low, high = min((r[0] for r in ranges), default=0), max((r[1] for r in ranges), default=0)
+    far = high - low >= 10 or low == high and abs(low) >= 10
+    return re.sub(r"\.00+", "", number_format) if far else number_format
 
 
 def _series(cells: TableCells, label: str, kind: str, color: str, colors: list[str]) -> dict:

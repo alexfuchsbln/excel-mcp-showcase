@@ -2,6 +2,7 @@
 formulas only as values, total row as a formula checked against SQL."""
 import hashlib
 import time
+import zipfile
 
 import pytest
 from openpyxl import Workbook, load_workbook
@@ -10,12 +11,11 @@ from excel_mcp import access, beautify, report, spec
 from excel_mcp.util import ToolError
 from excel_mcp.validate import formula_cells
 
-from .conftest import needs_lo
+from .conftest import needs_lo, workbook
 
 
 @pytest.fixture
-def granted(samples, tmp_path, monkeypatch):
-    monkeypatch.setattr(access, "HOME", tmp_path.parent / f"{tmp_path.name}-home")
+def granted(samples, tmp_path):
     access.add_root(tmp_path)
     return samples
 
@@ -273,8 +273,27 @@ def test_size_limits_before_the_file_is_opened(granted, monkeypatch):
     assert opened == []
 
 
-def test_search_for_hidden_rows_is_fast():
+def changed_sheet(path, old: bytes, new: bytes) -> None:
+    """Workbook with one row, old replaced by new in the XML of its sheet."""
+    source = path.with_name("source.xlsx")
+    workbook(["K"]).save(source)
+    with zipfile.ZipFile(source) as z, zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as changed:
+        for name in z.namelist():
+            data = z.read(name)
+            changed.writestr(name, data.replace(b' spans="1:1"', b"").replace(old, new) if "worksheets/" in name else data)
+
+
+def test_search_for_hidden_rows_is_fast(tmp_path):
     """A comment full of "<row " took minutes."""
-    start = time.perf_counter()
-    assert not beautify._HIDDEN.search(b"<row " * 200_000)
-    assert beautify._HIDDEN.search(b'<row r="2" hidden="1"/>') and time.perf_counter() - start < 1
+    path = tmp_path / "a.xlsx"
+    changed_sheet(path, b"<sheetData>", b"<!--" + b"<row " * 200_000 + b"--><sheetData>")
+    start = time.thread_time()
+    assert beautify._lost(path) == [] and time.thread_time() - start < 1
+
+
+@pytest.mark.parametrize("written,hidden", [(b'hidden="1"', True), (b"hidden='1'", True), (b'hidden = "true"', True),
+                                            (b'hidden="0"', False), (b"spans='1:1'", False)])
+def test_hidden_rows_however_they_are_written(tmp_path, written, hidden):
+    path = tmp_path / "a.xlsx"
+    changed_sheet(path, b"<row ", b"<row " + written + b" ")
+    assert any("hidden rows" in note for note in beautify._lost(path)) == hidden

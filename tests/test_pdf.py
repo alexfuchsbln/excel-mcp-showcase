@@ -16,9 +16,8 @@ pytestmark = needs_lo
 
 
 @pytest.fixture
-def built(samples, tmp_path, monkeypatch):
+def built(samples, tmp_path):
     """Example report in Ausgabe/; returns (report, description)."""
-    monkeypatch.setattr(access, "HOME", tmp_path.parent / f"{tmp_path.name}-home")
     access.add_root(tmp_path)
     text = example_spec(samples)
     target = access.output(str(tmp_path / "Ausgabe" / "plan_ist.xlsx"))
@@ -133,3 +132,40 @@ def test_check_without_libreoffice(built, monkeypatch):
     target, parsed = built
     monkeypatch.setattr(validate, "soffice", lambda: None)
     assert report.check(parsed, target, [])["ok"]
+
+
+def test_pdf_library_is_used_by_one_thread_at_a_time(tmp_path, monkeypatch):
+    """PDFium is not thread-safe: two previews at once could crash the server. LibreOffice may still run in parallel."""
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import nullcontext
+
+    import pypdfium2 as pdfium
+    doc = pdfium.PdfDocument.new()
+    doc.new_page(200, 100)
+    doc.save(tmp_path / "a.pdf")
+    doc.close()
+    real, users, most, converting = pdfium.PdfDocument, set(), [], threading.Barrier(2, timeout=10)
+
+    class Watched(real):
+        def __init__(self, *args):
+            users.add(threading.get_ident())
+            most.append(len(users))
+            time.sleep(0.02)
+            super().__init__(*args)
+
+        def close(self, *args, **kwargs):
+            super().close(*args, **kwargs)
+            users.discard(threading.get_ident())
+
+    def converted(*_):
+        converting.wait()  # both previews are here at the same time
+        return nullcontext(tmp_path / "a.pdf")
+    monkeypatch.setattr(pdfium, "PdfDocument", Watched)
+    monkeypatch.setattr(validate, "converted", converted)
+    with ThreadPoolExecutor(3) as pool:
+        own = pool.submit(access.is_own, tmp_path / "a.pdf")
+        images = list(pool.map(lambda _: pdf.preview(tmp_path / "a.xlsx", 1, 0)[0], range(2)))
+    assert images[0] == images[1] and images[0].startswith(b"\x89PNG") and own.result() is False
+    assert most == [1, 1, 1]

@@ -6,6 +6,7 @@ import math
 import shutil
 import struct
 import zlib
+from contextlib import closing
 from pathlib import Path
 
 import pypdfium2 as pdfium
@@ -22,7 +23,7 @@ SCALES = (1, 2)  # 72 to 144 dpi: smaller makes text unreadable, larger gains no
 def export(workbook: Path, target: Path, locale: str = "de-DE") -> None:
     """Writes the workbook's PDF to target (A4, each sheet one page wide); replaces only its own PDF.
     The marker goes from the workbook's document properties (keyword) into the PDF."""
-    with validate.converted(workbook, PDF, locale) as out, access.replacing(target) as tmp:
+    with validate.converted(workbook, PDF, locale) as out, access.replacing(target) as (tmp,):
         shutil.copyfile(out, tmp)
 
 
@@ -30,7 +31,7 @@ def preview(workbook: Path, sheets: int, index: int, locale: str = "de-DE") -> t
     """PNG of the sheet at position index (whole sheet on one page without hidden rows, scaled down to 72 dpi,
     beyond that cut to MAX_PX × MAX_PX) and notes.
     sheets: number of sheets in the workbook – LibreOffice must deliver exactly that many pages."""
-    with validate.converted(workbook, ONE_PAGE_PER_SHEET, locale) as out:
+    with validate.converted(workbook, ONE_PAGE_PER_SHEET, locale) as out, access.PDFIUM:
         doc = pdfium.PdfDocument(out)
         try:
             if len(doc) != sheets:
@@ -43,8 +44,8 @@ def preview(workbook: Path, sheets: int, index: int, locale: str = "de-DE") -> t
             notes = [text for cut, text in [(cut_w, "cut off on the right"), (cut_h, "cut off at the bottom")] if cut]
             if "###" in page.get_textpage().get_text_range():
                 notes.append("cells show ### – a column is too narrow for its value")
-            bitmap = page.render(scale=scale, crop=(0, cut_h / scale, cut_w / scale, 0), rev_byteorder=True)
-            image = _png(bitmap)
+            with closing(page.render(scale=scale, crop=(0, cut_h / scale, cut_w / scale, 0), rev_byteorder=True)) as bitmap:
+                image = _png(bitmap)
         finally:
             doc.close()
     return image, notes

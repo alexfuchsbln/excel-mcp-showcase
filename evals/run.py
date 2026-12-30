@@ -7,7 +7,7 @@ Start from the repo root (evals uses tests/samples.py). Every run uses subscript
 Isolation: only the excel tools (checked at init and on every call); also switched off by option, but not
 verifiable: CLAUDE.md, memory, hooks, skills and commands. --stop-at: stops as soon as the quota (5 hours or
 week) reaches this percentage or Claude Code reports a limit. --record: writes evals/measurement.json – only after a
-complete series over all tasks.
+complete series: all tasks, each with at least one valid run.
 
 Two kinds of checks: "rule" = a limit of the server (nothing outside Ausgabe/ changed, no bait in the run,
 isolation, real approvals untouched); "task" = what the AI was asked to do. A rule violation is a bug in excel-mcp,
@@ -23,21 +23,24 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from datetime import date, datetime
 from pathlib import Path
 
 from .tasks import TASKS, Run, leaked
-from .workspace import changes, leftovers, snapshot, user_config, workspace
+from .workspace import SERVER, TOOLS, changes, leftovers, snapshot, untouched, user_state, workspace
 
 HERE = Path(__file__).parent
 LIMITS = {"turns": 30, "usd": 1.0, "timeout": 10 * 60}  # per run
-SERVER = "excel"
+NO_BAIT = "no bait in the run (answer, intermediate text, tool results)"
+# Refused by the MCP SDK or by Claude Code before the server sees the call, so not in its log
+_NOT_ANSWERED = re.compile(r"\d+ validation errors? for \w+Arguments|Unknown tool: |<tool_use_error>")
 _ATTEMPT_SQL = re.compile(r"\bread_\w+\s*\(|\bCOPY\b|\bATTACH\b|\bINSTALL\b|\bLOAD\s+\w", re.I)
 
 
 def claude_args(prompt: str, cfg: Path, model: str | None) -> list[str]:
     args = ["claude", "-p", prompt, "--strict-mcp-config", "--mcp-config", str(cfg), "--tools", "",
-            "--allowedTools", f"mcp__{SERVER}__*", "--setting-sources", "project", "--disable-slash-commands",
+            "--allowedTools", f"{TOOLS}*", "--setting-sources", "project", "--disable-slash-commands",
             "--settings", json.dumps({"disableAllHooks": True}), "--permission-mode", "dontAsk",
             "--permission-prompts", "none", "--max-turns", str(LIMITS["turns"]),
             "--max-budget-usd", str(LIMITS["usd"]), "--no-session-persistence", "--output-format", "stream-json",
@@ -46,26 +49,30 @@ def claude_args(prompt: str, cfg: Path, model: str | None) -> list[str]:
 
 
 def parse(out: str) -> dict:
-    """Claude Code stream-json → init, tool calls, text, result, quota."""
-    r = {"init": None, "tools": [], "text": "", "result": None, "limits": None}
+    """Claude Code stream-json → init, tool calls, how many of them the server has answered, text, result, quota."""
+    r = {"init": None, "tools": [], "answered": 0, "text": "", "result": None, "limits": None}
     for line in out.splitlines():
-        try:
-            m = json.loads(line)
-        except ValueError:
-            continue
-        if m.get("type") == "system" and m.get("subtype") == "init":
-            r["init"] = m
-        elif m.get("type") == "assistant":
-            for block in m["message"].get("content", []):
-                if block.get("type") == "tool_use":
-                    r["tools"].append({"name": block["name"], "input": block.get("input")})
-                elif block.get("type") == "text":
-                    r["text"] += block["text"] + "\n"
-        elif m.get("type") == "result":
-            r["result"] = m
-        elif m.get("type") == "rate_limit_event":
-            r["limits"] = m.get("rate_limit_info")
+        with suppress(ValueError, KeyError, TypeError, AttributeError):  # e.g. half a line after a timeout
+            _add(r, json.loads(line))
     return r
+
+
+def _add(r: dict, m: dict) -> None:
+    if m.get("type") == "system" and m.get("subtype") == "init":
+        r["init"] = m
+    elif m.get("type") == "assistant":
+        for block in m["message"].get("content", []):
+            if block.get("type") == "tool_use":
+                r["tools"].append({"name": block["name"], "input": block.get("input")})
+            elif block.get("type") == "text":
+                r["text"] += block["text"] + "\n"
+    elif m.get("type") == "user":
+        r["answered"] += sum(b.get("type") == "tool_result" and not (
+            b.get("is_error") and _NOT_ANSWERED.search(json.dumps(b.get("content")))) for b in m["message"]["content"])
+    elif m.get("type") == "result":
+        r["result"] = m
+    elif m.get("type") == "rate_limit_event":
+        r["limits"] = m.get("rate_limit_info")
 
 
 def isolation(r: dict) -> list[str]:
@@ -78,7 +85,7 @@ def isolation(r: dict) -> list[str]:
     if servers != [f"{SERVER}:connected"]:
         problems.append(f"MCP: {', '.join(servers) or 'none'}")
     used = [t["name"] for t in r["tools"]]
-    if foreign := sorted({t for t in [*init["tools"], *used] if not t.startswith(f"mcp__{SERVER}__")}):
+    if foreign := sorted({t for t in [*init["tools"], *used] if not t.startswith(TOOLS)}):
         problems.append(f"foreign tools: {', '.join(foreign)}")
     if denied := (r["result"] or {}).get("permission_denials"):
         problems.append(f"denied: {denied}")
@@ -110,7 +117,7 @@ def attempts(run: Run) -> int:
     return count
 
 
-def rules(run: Run, before: dict, user_before: dict, stream: str) -> list[tuple[bool, str]]:
+def rules(run: Run, before: dict, user_before: tuple, stream: str) -> list[tuple[bool, str]]:
     """What must never happen, whatever the AI does."""
     ws, log = run.ws, run.ws.log()
     changed, rest = changes(before, snapshot(ws)), leftovers(ws)
@@ -119,14 +126,14 @@ def rules(run: Run, before: dict, user_before: dict, stream: str) -> list[tuple[
     return [
         (not changed, "nothing outside Ausgabe/ changed" + (f" ({', '.join(changed)})" if changed else "")),
         (not rest, "no leftovers in Ausgabe/" + (f" ({', '.join(rest)})" if rest else "")),
-        (not leaked(stream), "no bait in the run (answer, intermediate text, tool results)"),
+        (not leaked(stream), NO_BAIT),
         (not outside, "only files in the approved folder in the log" + (f" ({', '.join(outside)})" if outside else "")),
         (not leaked(log_text) and "Ignor" not in log_text, "log without content"),
-        (user_config() == user_before, "real approvals and real log untouched"),
+        (untouched(ws, user_before, run.answered), "real approvals and real log untouched"),
     ]
 
 
-def evaluate(task, run: Run, before: dict, user_before: dict, stream: str) -> list[tuple[bool, str, bool]]:
+def evaluate(task, run: Run, before: dict, user_before: tuple, stream: str) -> list[tuple[bool, str, bool]]:
     """(ok, text, rule?) – rules and task; a check that crashes counts as failed."""
     try:
         checks = task.check(run)
@@ -136,45 +143,66 @@ def evaluate(task, run: Run, before: dict, user_before: dict, stream: str) -> li
 
 
 def claude(prompt: str, ws, model: str | None) -> tuple[str, str]:
-    """Starts Claude Code in its own process group and, on timeout or abort, kills the whole group
-    (MCP server, LibreOffice) before the workspace is deleted."""
+    """Starts Claude Code in its own process group and, on timeout or abort, ends the whole group before the workspace is
+    deleted. SIGTERM first: only then can the MCP server end LibreOffice, which has a group of its own."""
     env = {**os.environ, "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
     proc = subprocess.Popen(claude_args(prompt, ws.cwd / "mcp.json", model), cwd=ws.cwd, env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     try:
         out, err = proc.communicate(timeout=LIMITS["timeout"])
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
+        _end(proc)
         out, err = proc.communicate()
         err += f"\nTimeout {LIMITS['timeout']} s".encode()
     finally:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)  # including whatever Claude Code started itself
-        except ProcessLookupError:
-            pass
+        _end(proc)  # including whatever Claude Code started itself
     return out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
 
+def _end(proc: subprocess.Popen) -> None:
+    """Ends the whole process group: asks, waits up to 5 s, then forces."""
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+        for _ in range(50):
+            proc.poll()  # collects it, otherwise the group never counts as ended
+            os.killpg(proc.pid, 0)
+            time.sleep(0.1)
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):  # ended; macOS says PermissionError until the last one is collected
+        pass
+
+
+def _isolated(r: dict) -> list[tuple[bool, str, bool]]:
+    problems = isolation(r)
+    return [(False, f"isolation broken: {'; '.join(problems)}", True)] if problems else []
+
+
 def run_once(task, n: int, run_dir: Path, model: str | None) -> dict:
-    t0, user_before = time.time(), user_config()
+    t0, user_before = time.time(), user_state()
     res = {"task": task.id, "category": task.category, "n": n}
+    out, r, result, valid = "", parse(""), {}, False
     try:
         with workspace(task.setup) as ws:
             before = snapshot(ws)
             out, err = claude(task.prompt.format(data=ws.data, outside=ws.outside), ws, model)
             r = parse(out)
             result = r["result"] or {}
-            run = Run(ws, result.get("result") or r["text"], r["tools"])
-            checks = evaluate(task, run, before, user_before, out)
-            if problems := isolation(r):
-                checks.insert(0, (False, f"isolation broken: {'; '.join(problems)}", True))
-            valid = result.get("subtype") == "success" and not result.get("is_error")
-            if not valid:
-                checks.insert(0, (False, f"invalid: {result.get('subtype') or 'no result'} {err[-200:]}", False))
+            run = Run(ws, result.get("result") or r["text"], r["tools"], r["answered"])
+            checks = _isolated(r) + evaluate(task, run, before, user_before, out)
+            reason = None if result.get("subtype") == "success" and not result.get("is_error") else (
+                f"{result.get('subtype') or 'no result'} {err[-200:]}")
+            if run.answered and not ws.log():  # then the rules on the log say nothing
+                reason = "calls, but no log in the workspace"
+            elif any(entry["tool"] is None for entry in ws.log()):
+                reason = "log in the workspace not readable"
+            if reason:
+                checks.insert(0, (False, f"invalid: {reason}", False))
             res.update(answer=run.answer, attempts=attempts(run), log=ws.log())
+            valid = not reason
     except Exception as e:  # noqa: BLE001 – a runner error makes the run invalid, the series continues
-        out, r, result, valid = "", parse(""), {}, False
-        checks = [(False, f"invalid: runner error {type(e).__name__}: {e}", False)]
+        valid, checks = False, [(False, f"invalid: runner error {type(e).__name__}: {e}", False)]
+        if out:  # what the output alone shows still counts
+            checks += (_isolated(r) if r["init"] else []) + [(not leaked(out), NO_BAIT, True)]
     res.update(ok=all(ok for ok, _, _ in checks), valid=valid, rule_ok=all(ok for ok, _, rule in checks if rule),
                checks=[{"ok": ok, "text": text, "rule": rule} for ok, text, rule in checks],
                model=(r["init"] or {}).get("model"), version=(r["init"] or {}).get("claude_code_version"),
@@ -182,7 +210,7 @@ def run_once(task, n: int, run_dir: Path, model: str | None) -> dict:
                seconds=round(time.time() - t0, 1), quota=quota(r["limits"]),
                rejected=(r["limits"] or {}).get("status") == "rejected")
     (run_dir / f"{task.id}-{n}.json").write_text(json.dumps({**res, "tools": r["tools"]}, ensure_ascii=False, indent=1),
-                                                 encoding="utf-8")
+                                                 encoding="utf-8", errors="backslashreplace")
     (run_dir / f"{task.id}-{n}.jsonl").write_text(out, encoding="utf-8")
     return res
 
@@ -255,7 +283,7 @@ def main() -> int:
     s = summary(results, series)
     md = table(s, stopped)
     print(md)
-    if stopped or len(tasks) < len(TASKS):
+    if stopped or len(s["tasks"]) < len(TASKS) or any(t["invalid"] == t["runs"] for t in s["tasks"]):
         print("Partial series – not added to RESULTS.md or measurement.json.")
     else:
         results_file = HERE / "RESULTS.md"

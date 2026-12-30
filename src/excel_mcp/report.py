@@ -6,35 +6,33 @@ Preview and PDF always come from a fresh build in a temporary folder – LibreOf
 """
 from __future__ import annotations
 
-import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
 import pandas as pd
 
-from . import access, doubts, formats, money, pdf, reader, table, validate
+from . import access, doubts, money, pdf, validate
 from .catalog import MAX_ROWS, Catalog
-from .clean import marks_of
 from .doubts import Doubt
+from .source import File
 from .spec import Spec
-from .util import ToolError, named_currency, unique_headers, unsure_codes
+from .util import ToolError, column_kind, named_currency, temporary_folder, unique_headers
 from .writer import Writer
 
 
 def build(spec: Spec, target: Path, text: str, checked: list[Path] | None = None) -> dict:
-    """Builds the report at target (checked via access.output) and puts the description next to it – only if the
-    check formula = SQL passes. checked collects the checked source files, even if the build fails."""
+    """Builds the report at target (checked via access.output) and its description next to it – both or none, and
+    only if the check formula = SQL passes. checked collects the checked source files, even if the build fails."""
     writer = _writer(spec, [] if checked is None else checked)
     if not validate.soffice():
         writer.doubts.append(("Report", doubts.NOT_RECALCULATED))
-    with access.replacing(target) as tmp:
+    with access.replacing(target, target.with_suffix(".yaml")) as (tmp, description):
         writer.write(tmp)
-        check = _with_data(validate.compare(tmp, writer.expected), tmp, writer)
+        check = _with_data(validate.compare(tmp, writer.expected, slack=writer.slack), tmp, writer)
         if not check["ok"]:
             problems = (check["errors"] + check["mismatches"])[:10]
             raise ToolError("Check formula = SQL failed, report not written:\n" + "\n".join(problems))
-    with access.replacing(target.with_suffix(".yaml")) as tmp:
-        tmp.write_text(f"{access.YAML_MARKER}\n{access.without_marker(text)}\n", encoding="utf-8")
+        description.write_text(f"{access.YAML_MARKER}\n{access.without_marker(text)}\n", encoding="utf-8")
     if target.with_suffix(".pdf").exists():
         writer.notes.append(f"{target.with_suffix('.pdf').name} still shows the old state – call export_pdf again")
     return {"sheets": writer.sheet_names, "check": check, "notes": writer.notes}
@@ -80,43 +78,103 @@ def _writer(spec: Spec, checked: list[Path], visible_rows: int | None = None) ->
     """Read sources like open_sources (each file once), create datasets as views. Into the notes and onto the notes sheet:
     what may have changed numbers while reading (doubts.py) and currencies of the sources that the report does not show.
     visible_rows: see Writer (preview)."""
-    catalog, notes, found, amounts = Catalog(), [], [], set()  # found: (source, SQL name, header, mark, in the name?)
+    catalog, notes, found = Catalog(), [], []  # found: (source, SQL name, header, mark, in the name?)
     said: list[tuple[str, Doubt]] = []  # with the source
+    unknown: dict[str, list[str]] = {}  # source → headers of amounts without a currency in the file
+    amounts: dict[str, dict[str, tuple[str, str]]] = {}  # source → SQL name and header (lower case) of its amounts → both
+    others: dict[str, dict[str, tuple[str, str]]] = {}  # … of its other columns → both
     places = {name: Path(src.path).name + (f" · {src.sheet}" if src.sheet else "") for name, src in spec.sources.items()}
-    files: dict[Path, tuple] = {}  # sheets and currencies of the cell formats
+    files: dict[Path, File] = {}
     for name, src in spec.sources.items():
         path = access.source(src.path)
         checked.append(path)
-        sheets, currencies = files[path] = files.get(path) or (reader.read(path), formats.currencies(path))
+        file = files[path] = files.get(path) or File(path)
+        sheets = file.sheets
         if src.sheet and src.sheet not in sheets:
             raise ToolError(f"Source '{name}': sheet '{src.sheet}' missing in {path.name}. Available: {', '.join(sheets)}")
         if not src.sheet and len(sheets) > 1:
             raise ToolError(f"Source '{name}': {path.name} has several sheets – set sheet ({', '.join(sheets)})")
-        rows = sheets[src.sheet] if src.sheet else next(iter(sheets.values()))
-        df, _, log = table.build(rows, src.header_row, src.locale, (currencies or {}).get(src.sheet or next(iter(sheets))))
-        said += [(name, line) for line in log if isinstance(line, Doubt)]
-        if path.suffix.lower() == ".xls":
-            said.append((name, reader.XLS_NOTE))
+        df, _, read = file.table(src.sheet or next(iter(sheets)), src.header_row, src.locale)
+        said += [(name, line) for line in read if isinstance(line, Doubt)]
         for sql, header in catalog.add_table(name, df).items():
             named = named_currency(header)
-            marks = {named} if named else marks_of(header, log)
-            codes = [c for c in unsure_codes(header) if not marks and pd.api.types.is_numeric_dtype(df[header])]
-            if marks or spec.currency in codes:
-                amounts |= {sql, header.lower()}
+            marks = {named} if named else read.marks.get(header, set())
+            codes = read.codes.get(header, [])
+            unnamed = header in read.unnamed
+            if unnamed:
+                unknown.setdefault(name, []).append(header)
+            kept = amounts if marks or unnamed or spec.currency in codes else others
+            columns = kept.setdefault(name, {})
+            columns[sql] = sql, header
+            columns.setdefault(header.lower(), (sql, header))  # not over the SQL name of another column
+            if (year := header.removesuffix(".0")) not in df.columns:
+                columns.setdefault(year.lower(), (sql, header))  # beautify.py shows 2026.0 as 2026
             found += [(name, sql, header, mark, bool(named)) for mark in sorted(marks)]
             found += [(name, sql, header, code, None) for code in codes if code != spec.currency]
-        if currencies is None and "currency" not in spec.model_fields_set:
+        if file.formats is None and "currency" not in spec.model_fields_set:
             notes.append(f"Source '{name}': currency formats cannot be read from {path.suffix} files – the report shows "
                          f"{spec.currency}; set currency")
     for name, dataset in spec.datasets.items():
         catalog.define(name, dataset.sql)
-    writer = Writer(spec, catalog, amounts, visible_rows)
+    used = _used(spec, catalog)
+    sources = {name: read or set(spec.sources) for name, read in used.items()}
+    writer = Writer(spec, catalog, {name: {c for s in read for c in amounts.get(s, ())} for name, read in sources.items()}, sources,
+                    visible_rows)
+    said += _mixed(writer, used, others)
     said += _foreign(found, spec.currency, {c: named_currency(c) for columns in writer.columns.values() for c in columns}, catalog)
+    # A currency in the spec settles it – but beautify.py also sets one, if other amounts of the file have it
+    marked = {spec.sources[source].path for source, *_, named in found if named is False}
+    for source, headers in unknown.items():
+        if "currency" not in spec.model_fields_set or spec.sources[source].path in marked:
+            columns = ", ".join(headers[:5]) + (" …" if len(headers) > 5 else "")
+            said.append((source, Doubt(
+                f"the file names no currency for amounts ({columns}), Excel shows that of the computer there – ask the user whether the "
+                "one in the report is right",
+                de=f"die Datei nennt für Beträge keine Währung ({columns}), Excel zeigt dort die des Computers – bitte prüfen, ob die im "
+                   "Report stimmt",
+                en=f"the file names no currency for amounts ({columns}), Excel shows that of the computer there – please check whether "
+                   "the one in the report is right")))
     if spec.locale == "en" and "currency" not in spec.model_fields_set:
         notes.append("currency is not set – amounts are shown in EUR")
     writer.notes += [f"Source '{source}': {doubt}" for source, doubt in said] + notes
     writer.doubts += [(places[source], doubt) for source, doubt in said]  # for people: file instead of the name in the spec
     return writer
+
+
+def _used(spec: Spec, catalog: Catalog) -> dict[str, set[str] | None]:
+    """Dataset → the sources it reads, also through other datasets; None: unknown."""
+    used: dict[str, set[str] | None] = {}
+    sources = {name.lower(): {name} for name in spec.sources}
+    for name, dataset in spec.datasets.items():  # a dataset can only read those before it
+        known = sources | {n.lower(): read for n, read in used.items()}
+        read = [known[n] for n in catalog.sources(dataset.sql) or () if n in known]
+        used[name] = set().union(*read) if read and None not in read else None
+    return used
+
+
+def _mixed(writer: Writer, used: dict[str, set[str] | None], others: dict) -> list[tuple[str, Doubt]]:
+    """(source, doubt) for columns shown as amounts only because another source of the same dataset writes amounts there."""
+    said = []
+    for data, sources in used.items():
+        shown = []
+        for j, column in enumerate(writer.columns[data]):
+            if column.lower() in writer.amounts[data]:
+                values = [r[j] for r in writer.rows[data]]
+                if writer.kind(data, column, values) == "currency" != column_kind(column, pd.Series(values, dtype=object)):
+                    shown.append(column)
+        for source in sorted(sources or ()):
+            known = others.get(source, {})
+            columns = {c: known[c.lower()][0] for c in shown if c.lower() in known}
+            for column in writer.catalog.depends(data, columns, source) if columns else ():
+                header = known[column.lower()][1]
+                said.append((source, Doubt(
+                    f"'{header}' has no currency here, but '{data}' shows '{column}' as an amount because of another source – if "
+                    "they are not amounts, give them another name in the SQL",
+                    de=f"'{header}' steht hier ohne Währung, '{data}' zeigt die Spalte wegen einer anderen Quelle als Betrag – "
+                       "es können auch Stückzahlen sein",
+                    en=f"'{header}' has no currency here, '{data}' shows the column as an amount because of another source – they "
+                       "may be counts")))
+    return said
 
 
 def _foreign(found: list[tuple], currency: str, shown: dict[str, str | None], catalog: Catalog) -> list[tuple[str, Doubt]]:
@@ -149,8 +207,8 @@ def _foreign(found: list[tuple], currency: str, shown: dict[str, str | None], ca
 def _fresh(spec: Spec, checked: list[Path], visible_rows: int | None = None):
     """Builds the report from today's sources into a temporary folder."""
     writer = _writer(spec, checked, visible_rows)
-    with tempfile.TemporaryDirectory(prefix="excel-mcp-") as tmp:
-        path = Path(tmp) / "report.xlsx"
+    with temporary_folder() as tmp:
+        path = tmp / "report.xlsx"
         writer.write(path)
         yield path, writer
 
@@ -169,4 +227,4 @@ def _with_data(check: dict, path: Path, writer: Writer) -> dict:
 def _current(target: Path, writer: Writer) -> dict:
     """Does the existing report match today's sources? Its cached values – formulas and data sheets – against the
     fresh build, without LibreOffice."""
-    return _with_data(validate.compare(target, writer.expected, stored=True), target, writer)
+    return _with_data(validate.compare(target, writer.expected, stored=True, slack=writer.slack), target, writer)

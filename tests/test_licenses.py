@@ -19,16 +19,30 @@ def test_refused(lic):
     assert not check.is_allowed(lic)
 
 
-@pytest.mark.parametrize("lic", ["MIT", "BSD-3-Clause", "Apache-2.0", "MIT License; BSD License", "PSF-2.0",
+@pytest.mark.parametrize("lic", ["MIT", "MIT-0", "BSD-3-Clause", "Apache-2.0", "MIT License; BSD License", "PSF-2.0",
                                  "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0", "MIT OR GPL-3.0-only",
                                  "(Apache-2.0 OR MIT)", "MIT OR Apache-2.0 AND BSD-3-Clause"])
 def test_allowed(lic):
     assert check.is_allowed(lic)
 
 
+def test_packages_behind_extras_are_checked(monkeypatch):
+    """mcp needs pyjwt[crypto]: cryptography and cffi were installed, but nobody looked at their licences."""
+    packages = {"root": ["a>=1", 'dev; extra == "dev"'], "a": ["B[x-y,z]; python_version > '3'", 'never; extra == "x-y"'],
+                "b": ['c; extra == "x-y"', 'd; extra == "z"', 'e; extra == "other"'], "c": ["b"], "d": ["b[other]"], "e": []}
+
+    class Installed:
+        def __init__(self, name):
+            self.requires, self.version, self.metadata = packages[name.lower()], "1", {"License-Expression": "MIT"}
+    monkeypatch.setattr(check, "distribution", Installed)
+    deps, missing = check.walk("root")
+    assert set(deps) == {"a", "b", "c", "d", "e"} and not missing
+
+
 def test_installed_dependencies_pass():
     deps, missing = check.walk(check.ROOT)
     assert deps and not missing
+    assert {"pyjwt", "cryptography"} <= deps.keys()
     assert [name for name, (ver, lic) in deps.items() if not check.allowed(name, ver, lic)] == []
 
 

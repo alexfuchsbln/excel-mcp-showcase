@@ -7,7 +7,12 @@ import sys
 from pathlib import Path
 
 from . import access, audit
-from .util import ToolError
+from .util import ToolError, refused
+
+
+def _printable(text: str) -> str:
+    """Without control characters: what quotes source files must not steer the terminal."""
+    return "".join(c if c.isprintable() else " " for c in text)
 
 
 def _confirmed(question: str) -> bool:
@@ -34,7 +39,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("revoke", help="revoke an approved folder").add_argument("folder")
     args = ap.parse_args(argv)
     if args.command == "serve":
-        from .server import run  # imported here: the server loads MCP and DuckDB
+        from .server import run  # imported here: the server loads DuckDB and XlsxWriter
         run()
         return 0
     try:
@@ -48,11 +53,15 @@ def main(argv: list[str] | None = None) -> int:
             audit.record(args.command, [folder], ok=False, note="not confirmed")
             return 1
         change = access.add_root if args.command == "approve" else access.remove_root
+        before = access.roots()
         audit.record(args.command, [change(folder)])
         print(f"{args.command}: {folder}")
+        if args.command == "approve" and (old := set(before) - set(access.roots())):  # another case on macOS
+            print(f"replaces {old.pop()}: paths written like that are no longer approved")
         return 0
-    except ToolError as e:
-        print(f"Error: {e}", file=sys.stderr)
+    except (ToolError, OSError) as e:
+        text = refused(e) if isinstance(e, OSError) else str(e)
+        print("Error: " + "\n".join(map(_printable, text.split("\n"))), file=sys.stderr)
         return 1
 
 
@@ -70,15 +79,15 @@ def _build(spec_file: Path) -> int:
         target = access.output(str(spec_file.resolve().with_suffix(".xlsx")))
         files.append(target)
         result = report.build(parsed, target, text, files)
-    except ToolError as e:
+    except Exception as e:
         audit.record("build", files, ok=False, note=audit.kind(e))
         raise
     audit.record("build", files)
     check = result["check"]
     state = "recalculated with LibreOffice" if check["recalculated"] else "structure checked only (LibreOffice missing)"
     print(f"{target}: {check['formulas']} formulas, {state}")
-    for note in result["notes"]:  # quotes source files: a control character must not steer the terminal
-        print("Note: " + "".join(c if c.isprintable() else " " for c in note))
+    for note in result["notes"]:
+        print("Note: " + _printable(note))
     return 0
 
 

@@ -2,7 +2,6 @@
 widths from the formatted values, printed one page wide, only the first rows in the preview."""
 from __future__ import annotations
 
-import math
 from datetime import date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
@@ -10,8 +9,9 @@ from typing import TYPE_CHECKING
 from xlsxwriter.utility import xl_col_to_name
 
 from . import formulas
-from .kinds import KIND_TO_FORMAT, TEMPORAL, family
-from .util import ToolError, unique_headers
+from .doubts import Doubt
+from .kinds import KIND_TO_FORMAT, TEMPORAL, family, shown
+from .util import ToolError, is_rate, maybe_rate, unique_headers
 
 if TYPE_CHECKING:
     from .writer import Writer
@@ -26,7 +26,7 @@ def write(w: Writer, name: str) -> None:
     headers = unique_headers(columns)  # SQL aliases: control characters or more than 255 characters broke the workbook
     ws.add_table(0, 0, len(rows), len(columns) - 1, {"columns": [{"header": c} for c in headers],
                                                      "style": w.theme["table_style"]})
-    kinds, props = zip(*(_format(w, c, t, [r[j] for r in rows])
+    kinds, props = zip(*(_format(w, name, c, t, [r[j] for r in rows])
                          for j, (c, t) in enumerate(zip(columns, w.types[name], strict=True))), strict=True)
     for i, record in enumerate(rows, 1):
         for j, value in enumerate(record):
@@ -38,15 +38,15 @@ def write(w: Writer, name: str) -> None:
         for r in range(w.visible_rows + 1, len(rows) + 1):
             ws.set_row(r, None, None, {"hidden": True})
     for j, column in enumerate(columns):  # autofit measures numbers without format ("21000" instead of "21.000,00 €")
-        currency = w.currency(column)
-        shown = max((len(displayed(v, kinds[j], currency)) for v in [*(r[j] for r in rows), totals.get(j)]), default=0)
-        ws.set_column(j, j, min(60, max(len(column) + 3, shown + 2)))  # header: room for the filter button
+        number_format = props[j].get("num_format", "")
+        widest = max((len(displayed(v, number_format)) for v in [*(r[j] for r in rows), totals.get(j)]), default=0)
+        ws.set_column(j, j, min(60, max(len(column) + 3, widest + 2)))  # header: room for the filter button
     ws.freeze_panes(1, 0)
 
 
-def _format(w: Writer, column: str, sql_type: str, values: list) -> tuple[str | None, dict]:
+def _format(w: Writer, name: str, column: str, sql_type: str, values: list) -> tuple[str | None, dict]:
     """Kind of a column (currency, int, … or None for text) and its cell format."""
-    kind = KIND_TO_FORMAT.get(w.kind(column, values))
+    kind = KIND_TO_FORMAT.get(w.kind(name, column, values))
     if kind is None and family(sql_type) == "number":
         kind = "number"
     if kind and kind != "date":
@@ -54,11 +54,29 @@ def _format(w: Writer, column: str, sql_type: str, values: list) -> tuple[str | 
     return kind, {} if family(sql_type) in TEMPORAL else {"indent": 1}  # keep text from sticking to numbers
 
 
+def _rate_in_source(w: Writer, name: str, column: str) -> bool:
+    """Percentages or rates by the header in the source? The SQL name has lost the %."""
+    sources = [s for s in w.sources[name] if is_rate(w.catalog.originals[s].get(column.lower(), ""))]
+    return bool(sources) and w.catalog.holds(name, column, sources)
+
+
 def _total(w: Writer, ws, name: str, kinds: tuple, props: tuple) -> dict[int, object]:
-    """Totals row below the table: SUM over the number columns (not IDs, percentages, dates). Expected is the exact
-    sum (fsum) of the SQL rows, as LibreOffice computes it. Returns column → content (for the column width)."""
+    """Totals row below the table: SUM over the number columns (not IDs, percentages, rates, dates). Expected is the exact
+    sum of the SQL rows, as LibreOffice computes it. Returns column → content (for the column width)."""
     columns, last = w.columns[name], len(w.rows[name])
-    summed = [j for j in range(len(columns)) if kinds[j] in ("currency", "int", "number")]
+    numbers = [j for j in range(len(columns)) if kinds[j] in ("currency", "int", "number")]
+    rates = [j for j in numbers if is_rate(columns[j]) or _rate_in_source(w, name, columns[j])]
+    maybe = [j for j in numbers if j not in rates and kinds[j] != "currency" and maybe_rate(columns[j], [r[j] for r in w.rows[name]])]
+    summed = [j for j in numbers if j not in rates and j not in maybe]
+    if rates:
+        w.notes.append(f"Dataset '{name}': percentages and rates are not added up ({', '.join(columns[j] for j in rates)})")
+    if maybe:
+        listed = ", ".join(f"'{columns[j]}'" for j in maybe)
+        doubt = Doubt(
+            f"no total for {listed}, as they may be percentages – if they are amounts, name the column so in the SQL, e.g. with (€)",
+            de=f"keine Summe für {listed}, da es Prozentwerte sein können", en=f"no total for {listed}, as they may be percentages")
+        w.notes.append(f"Dataset '{name}': {doubt}")
+        w.doubts.append((w.ranges[name].sheet, doubt))
     if not summed:
         w.notes.append(f"Dataset '{name}': no number column – no totals row")
         return {}
@@ -72,8 +90,10 @@ def _total(w: Writer, ws, name: str, kinds: tuple, props: tuple) -> dict[int, ob
             ws.write_blank(last + 1, j, None, w.fmt(**top))
     shown = {} if label is None else {label: w.texts["total"]}
     for j in summed:
-        shown[j] = math.fsum(float(r[j]) for r in w.rows[name] if r[j] is not None)
-        w.formula(ws, last + 1, j, formulas.column_sum(xl_col_to_name(j), 2, last + 1), shown[j], **top, **props[j])
+        numbers = [float(r[j]) for r in w.rows[name] if r[j] is not None]
+        size = formulas.add(map(abs, numbers))
+        shown[j] = formulas.settled(formulas.add(numbers), size)
+        w.formula(ws, last + 1, j, formulas.column_sum(xl_col_to_name(j), 2, last + 1), shown[j], size * formulas.DIGITS, **top, **props[j])
     return shown
 
 
@@ -90,14 +110,12 @@ def _highlight(w: Writer, ws, name: str, column: str, kind: str) -> None:
         ws.conditional_format(1, j, last, j, {"type": "cell", "criteria": "<", "value": 0, "format": red})
 
 
-def displayed(value, kind: str | None, currency: tuple[str, int]) -> str:
-    """Roughly how Excel displays a value – for the column width. currency: see Writer.currency."""
+def displayed(value, number_format: str) -> str:
+    """Roughly how Excel displays a value – for the column width."""
     if value is None:
         return ""
     if isinstance(value, date):  # datetime included
         return "00.00.0000 00:00" if isinstance(value, datetime) and value.time() != datetime.min.time() else "00.00.0000"
     if isinstance(value, (int, float, Decimal)) and not isinstance(value, bool):
-        symbol, decimals = currency
-        return {"currency": f"{value:,.{decimals}f} {symbol}", "int": f"{value:,.0f}", "id": f"{value:.0f}",
-                "percent": f"{value * 100:.1f} %"}.get(kind, f"{value:,.2f}")
+        return shown(value, number_format)
     return str(value)

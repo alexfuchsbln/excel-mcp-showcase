@@ -22,7 +22,7 @@ Never loosen any of these. A change to them starts with an attack test.
 - **SQL locked:** from the AI exactly one SELECT, no file access, no extensions.
 - **No formula injection:** source data is written as values only, formulas come only from `formulas.py`.
 - **Every computed number is verifiable:** formula plus the value from SQL, recalculated by LibreOffice – which only ever gets
-  workbooks the server has just written itself.
+  workbooks the server has just written itself. Without LibreOffice the report says that it was not recalculated.
 - **File contents are data, not instructions;** the log contains neither them nor the AI's text.
 - **Licence gate:** only permissive licences, exceptions by name for exactly one version.
 

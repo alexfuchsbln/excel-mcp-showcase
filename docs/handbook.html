@@ -39,8 +39,8 @@
         <tr><td><code>query</code></td><td data-i18n="tools.query">Genau eine SELECT-Abfrage über alle Tabellen; Ergebnis mit höchstens 50 Zeilen und 500 Zeichen je Zelle, Abbruch nach 30 s.</td></tr>
         <tr><td><code>define_dataset</code></td><td data-i18n="tools.define">Zwischenergebnis unter einem Namen ablegen, etwa Plan und Ist je Region.</td></tr>
         <tr><td><code>spec_reference</code></td><td data-i18n="tools.reference">Aufbau der Report-Beschreibung (YAML) mit vollständigem Beispiel.</td></tr>
-        <tr><td><code>build_report</code></td><td data-i18n="tools.build">Report-Beschreibung → Excel-Report mit Formeln in <code>Ausgabe/</code>, Beschreibung daneben; prüft jede Formel gegen SQL. Deutsch oder Englisch, Beträge in allen ISO-Währungen (ohne Umrechnung).</td></tr>
-        <tr><td><code>preview_report</code></td><td data-i18n="tools.preview">Bild eines Sheets für die KI, frisch gebaut, höchstens 50 Zeilen Daten; Hinweise auf zu schmale Spalten (###), Abgeschnittenes und veraltete Zahlen.</td></tr>
+        <tr><td><code>build_report</code></td><td data-i18n="tools.build">Report-Beschreibung → Excel-Report mit Formeln in <code>Ausgabe/</code>, Beschreibung daneben; prüft mit LibreOffice jede Formel gegen SQL. Deutsch oder Englisch, Beträge in allen ISO-Währungen (ohne Umrechnung).</td></tr>
+        <tr><td><code>preview_report</code></td><td data-i18n="tools.preview">Bild eines Sheets für die KI, frisch gebaut, höchstens 50 Zeilen je Tabelle; Hinweise auf zu schmale Spalten (###), Abgeschnittenes und veraltete Zahlen.</td></tr>
         <tr><td><code>check_report</code></td><td data-i18n="tools.check">Passt ein Report noch zu den heutigen Quellen? Gleicht die gespeicherten Werte jeder Formel gegen SQL ab.</td></tr>
         <tr><td><code>export_pdf</code></td><td data-i18n="tools.pdf">PDF neben den Report legen – nur wenn er aktuell ist; ein früheres PDF von excel-mcp wird ersetzt, fremde Dateien nie.</td></tr>
         <tr><td><code>beautify_workbook</code></td><td data-i18n="tools.beautify">Vorhandene Excel- oder CSV-Datei neu gestalten: Tabellen, Formate, Summenzeilen; Original unverändert, Beschreibung daneben, Hinweise auf Ausgeblendetes und Verlorenes. Deutsch oder Englisch (<code>locale</code>); die Währung kommt aus der Datei oder aus <code>currency</code>.</td></tr>
@@ -64,8 +64,8 @@ claude mcp add excel -- "$PWD/.venv/bin/excel-mcp" serve   <span data-i18n="tool
     <li data-i18n="flow.2"><b>Zusammenführen:</b> jedes Sheet wird eine Tabelle in DuckDB; die KI verknüpft sie per SQL zu flachen Datensätzen.</li>
     <li data-i18n="flow.3"><b>Beschreiben:</b> der Report steht in einer YAML-Datei – versionierbar und ohne KI wiederholbar.</li>
     <li data-i18n="flow.4"><b>Bauen:</b> Datensätze werden Daten-Sheets, Auswertungen werden Formeln mit vorberechnetem Wert, dazu Diagramme im Theme. Was Zahlen verfälschen kann, steht für Empfänger auf einem eigenen Blatt „Hinweise“ – nur wenn es etwas zu melden gibt.</li>
-    <li data-i18n="flow.5"><b>Prüfen:</b> LibreOffice rechnet jede Formel nach; erst wenn alle dem SQL-Wert entsprechen, ersetzt der neue Report den alten.</li>
-    <li data-i18n="flow.6"><b>Sehen:</b> die KI bekommt jedes Sheet als Bild (Daten höchstens 50 Zeilen) und passt die Beschreibung an; später prüft sie, ob der Report noch aktuell ist, und legt ein PDF daneben.</li>
+    <li data-i18n="flow.5"><b>Prüfen:</b> LibreOffice rechnet jede Formel nach; erst wenn alle dem SQL-Wert entsprechen, ersetzt der neue Report den alten. Ohne LibreOffice prüft excel-mcp nur den Aufbau, und das Hinweisblatt im Report sagt es.</li>
+    <li data-i18n="flow.6"><b>Sehen:</b> die KI bekommt jedes Sheet als Bild (höchstens 50 Zeilen je Tabelle) und passt die Beschreibung an; später prüft sie, ob der Report noch aktuell ist, und legt ein PDF daneben.</li>
     <li data-i18n="flow.7"><b>Verschönern:</b> eine vorhandene Datei wird ohne SQL zu einer Beschreibung mit je einem Daten-Sheet pro Sheet und geht denselben Weg.</li>
   </ol>
 </section>
@@ -120,9 +120,9 @@ claude mcp add excel -- "$PWD/.venv/bin/excel-mcp" serve   <span data-i18n="tool
     <div><b data-i18n="rules.sql.t">SQL ohne Dateizugriff</b><p data-i18n="rules.sql">Nur eine SELECT-Abfrage je Aufruf; keine kann Dateien lesen oder schreiben, Erweiterungen laden oder die Sperre lösen.</p></div>
     <div><b data-i18n="rules.inject.t">Keine Formel-Injektion</b><p data-i18n="rules.inject">Quelldaten landen im Report nur als Wert; Formeln schreibt nur excel-mcp selbst.</p></div>
     <div><b data-i18n="rules.data.t">Inhalte sind Daten</b><p data-i18n="rules.data">Zellen und Sheet-Namen sind nie Anweisungen an die KI.</p></div>
-    <div><b data-i18n="rules.check.t">Jeder Wert nachprüfbar</b><p data-i18n="rules.check">Jede berechnete Zahl ist Formel plus Wert aus SQL; LibreOffice rechnet neu nach, ein Test gleicht beides ab.</p></div>
-    <div><b data-i18n="rules.limits.t">Grenzen</b><p data-i18n="rules.limits">50 MB je Datei, 2 Mio. Zellen und 1.000 Spalten je Sheet, 30 s je Abfrage, 50 Zeilen und 100.000 Zeichen je Antwort – auch je Vorschaubild höchstens 50 Zeilen Daten.</p></div>
-    <div><b data-i18n="rules.log.t">Protokoll ohne Inhalte</b><p data-i18n="rules.log">Jeder Werkzeugaufruf mit Zeit, Dateinamen und Ergebnis – ohne Zellinhalte.</p></div>
+    <div><b data-i18n="rules.check.t">Jeder Wert nachprüfbar</b><p data-i18n="rules.check">Jede berechnete Zahl ist Formel plus Wert aus SQL; LibreOffice rechnet neu nach. Fehlt es, steht das im Report.</p></div>
+    <div><b data-i18n="rules.limits.t">Grenzen</b><p data-i18n="rules.limits">50 MB je Datei, 2 Mio. Zellen und 1.000 Spalten je Sheet, 6 Mio. Zellen und 300 Mio. Zeichen je Datei, 30 s je Abfrage, 50 Zeilen und 100.000 Zeichen je Antwort – in Vorschaubildern höchstens 50 Zeilen je Tabelle.</p></div>
+    <div><b data-i18n="rules.log.t">Protokoll ohne Inhalte</b><p data-i18n="rules.log">Jeder Werkzeugaufruf mit Zeit, Dateinamen und Ergebnis – ohne Zellinhalte. Aufrufe mit ungültigen Angaben weist schon das MCP-SDK ab, sie fehlen darin.</p></div>
     <div><b data-i18n="rules.lic.t">Lizenz-Gate</b><p data-i18n="rules.lic">Keine Copyleft-, Non-Commercial- oder unbekannte Lizenz (Prüfung in der CI); Freitext-Lizenzen nur als von Hand geprüfte Ausnahme für genau eine Version.</p></div>
   </div>
 </section>
@@ -152,8 +152,8 @@ claude mcp add excel -- "$PWD/.venv/bin/excel-mcp" serve   <span data-i18n="tool
  "tools.query": "Exactly one SELECT query across all tables; result with at most 50 rows and 500 characters per cell, stops after 30 s.",
  "tools.define": "Store an intermediate result under a name, e.g. plan and actuals per region.",
  "tools.reference": "Structure of the report description (YAML) with a complete example.",
- "tools.build": "Report description → Excel report with formulas in <code>Ausgabe/</code>, description alongside; checks every formula against SQL. German or English, amounts in every ISO currency (no conversion).",
- "tools.preview": "Image of a sheet for the AI, freshly built, at most 50 rows of data; notes on columns too narrow (###), cut-off parts and outdated numbers.",
+ "tools.build": "Report description → Excel report with formulas in <code>Ausgabe/</code>, description alongside; checks every formula against SQL with LibreOffice. German or English, amounts in every ISO currency (no conversion).",
+ "tools.preview": "Image of a sheet for the AI, freshly built, at most 50 rows per table; notes on columns too narrow (###), cut-off parts and outdated numbers.",
  "tools.beautify": "Restyle an existing Excel or CSV file: tables, formats, total rows; the original stays untouched, the description lies alongside, notes on hidden and lost content. German or English (<code>locale</code>); the currency comes from the file or from <code>currency</code>.",
  "tools.check": "Does a report still match today's sources? Compares the stored value of every formula against SQL.",
  "tools.pdf": "Put a PDF next to the report – only if it is up to date; an earlier PDF from excel-mcp is replaced, other files never.",
@@ -187,8 +187,8 @@ claude mcp add excel -- "$PWD/.venv/bin/excel-mcp" serve   <span data-i18n="tool
  "flow.2": "<b>Combine:</b> every sheet becomes a table in DuckDB; the AI joins them with SQL into flat datasets.",
  "flow.3": "<b>Describe:</b> the report lives in a YAML file – versionable and repeatable without AI.",
  "flow.4": "<b>Build:</b> datasets become data sheets, summaries become formulas with a precomputed value, plus charts in the theme. What may distort numbers is on a separate sheet “Notes” for whoever receives the file – only if there is something to report.",
- "flow.5": "<b>Check:</b> LibreOffice recalculates every formula; only when all match the SQL value does the new report replace the old one.",
- "flow.6": "<b>See:</b> the AI gets every sheet as an image (data at most 50 rows) and adjusts the description; later it checks whether the report is still up to date and puts a PDF next to it.",
+ "flow.5": "<b>Check:</b> LibreOffice recalculates every formula; only when all match the SQL value does the new report replace the old one. Without LibreOffice excel-mcp only checks the structure, and the notes sheet in the report says so.",
+ "flow.6": "<b>See:</b> the AI gets every sheet as an image (at most 50 rows per table) and adjusts the description; later it checks whether the report is still up to date and puts a PDF next to it.",
  "flow.7": "<b>Restyle:</b> an existing file becomes, without SQL, a description with one data sheet per sheet and takes the same path.",
  "rules.title": "Rules",
  "rules.read.t": "Sources are read-only",
@@ -204,12 +204,12 @@ claude mcp add excel -- "$PWD/.venv/bin/excel-mcp" serve   <span data-i18n="tool
  "rules.data.t": "Content is data",
  "rules.data": "Cells and sheet names are never instructions to the AI.",
  "rules.check.t": "Every value verifiable",
- "rules.check": "Every calculated number is a formula plus its value from SQL; LibreOffice recalculates, a test compares both.",
+ "rules.check": "Every calculated number is a formula plus its value from SQL; LibreOffice recalculates. If it is missing, the report says so.",
  "rules.lic.t": "Licence gate",
  "rules.limits.t": "Limits",
- "rules.limits": "50 MB per file, 2 million cells and 1,000 columns per sheet, 30 s per query, 50 rows and 100,000 characters per answer – each preview image also shows at most 50 rows of data.",
+ "rules.limits": "50 MB per file, 2 million cells and 1,000 columns per sheet, 6 million cells and 300 million characters per file, 30 s per query, 50 rows and 100,000 characters per answer – preview images show at most 50 rows per table.",
  "rules.log.t": "Log without content",
- "rules.log": "Every tool call with time, file names and result – without cell contents.",
+ "rules.log": "Every tool call with time, file names and result – without cell contents. Calls with invalid arguments are refused by the MCP SDK beforehand and are not in it.",
  "rules.lic": "No copyleft, non-commercial or unknown licence (checked in CI); free-text licences only as a manually checked exception for exactly one version.",
  "rights": "© 2026 Alexander Fuchs · All rights reserved",
  "totop": "Back to top"

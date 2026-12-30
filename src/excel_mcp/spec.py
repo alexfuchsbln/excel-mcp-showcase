@@ -1,6 +1,6 @@
 """Report description (YAML) → validated structure. YAML is read as data only (safe_load, no anchors or aliases,
-at most MAX_TEXT characters); messages are meant for the AI. Whether columns and datasets exist in the data is
-checked by report.py at build time."""
+at most MAX_TEXT characters); messages are meant for the AI. Whether columns and tables exist in the data is
+checked while building: tables by catalog.py, columns by writer.py (check_column)."""
 from __future__ import annotations
 
 import re
@@ -9,13 +9,14 @@ from typing import Annotated, Literal
 import yaml
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from . import formulas, themes
+from . import charts, formulas, themes, util
 from .clean import Locale
 from .money import Currency
 from .util import ToolError
 
 MAX_TEXT = 100_000  # characters per description
 MAX_ITEMS = 30  # sources and datasets per description
+MAX_SHEETS, MAX_ROWS, MAX_BLOCKS, MAX_VALUES = 20, 30, 8, 30  # report sheets, rows per sheet, blocks per row, columns per table
 MAX_DEPTH = 12  # levels; the deepest point in the example needs 7
 Agg = Literal["sum", "avg", "count", "min", "max"]
 Format = Literal["currency", "int", "number", "percent", "delta_pct", "id", "date", "text"]
@@ -98,7 +99,7 @@ class Value(_Model):
 class Table(_Model):
     id: str | None = None  # so a chart can refer to it
     by: str
-    values: list[Value] = Field(min_length=1, max_length=30)
+    values: list[Value] = Field(min_length=1, max_length=MAX_VALUES)
     total: bool = True
     sort: Literal["name", "value", "source"] = "name"
 
@@ -146,7 +147,7 @@ class Block(_Model):
 
 class Sheet(_Model):
     name: SheetName
-    rows: list[Annotated[list[Block], Field(min_length=1, max_length=8)]] = Field(min_length=1, max_length=30)
+    rows: list[Annotated[list[Block], Field(min_length=1, max_length=MAX_BLOCKS)]] = Field(min_length=1, max_length=MAX_ROWS)
 
 
 class Dataset(_Model):
@@ -164,7 +165,7 @@ class Spec(_Model):
     currency: Currency = "EUR"  # only how amounts are shown, nothing is converted
     sources: dict[str, Source] = Field(min_length=1, max_length=MAX_ITEMS)
     datasets: dict[str, Dataset] = Field(min_length=1, max_length=MAX_ITEMS)
-    sheets: list[Sheet] = Field(default_factory=list, max_length=20)  # empty: data sheets only (beautify_workbook)
+    sheets: list[Sheet] = Field(default_factory=list, max_length=MAX_SHEETS)  # empty: data sheets only (beautify_workbook)
 
     @field_validator("datasets", mode="before")
     @classmethod
@@ -262,9 +263,9 @@ REFERENCE = """Report description (YAML) for build_report.
 - datasets: name → exactly one SELECT query over the sources (and earlier datasets). Each dataset becomes a
   visible data sheet ("Daten <name>", locale en: "Data <name>") at the end of the workbook; every number in the
   report is a formula on these sheets. You choose column names in the SQL (AS); the header of a table is the name of
-  the by column.
+  the by column (all in lower case: land_code becomes "Land code").
   Long form (in block style, see ist in the example): sql, plus optional sheet (name of the data sheet), total: true
-  (totals row below the number columns) and highlight (column → data_bar or negative_red) – this is also how
+  (totals row below number columns, not percentages and rates) and highlight (column → data_bar or negative_red) – this is also how
   beautify_workbook describes a styled file.
 - sheets: list of report sheets (may be missing – then the workbook contains only data sheets); rows is a list of
   rows, each row a list of blocks side by side.
@@ -275,8 +276,8 @@ REFERENCE = """Report description (YAML) for build_report.
     At least one column comes from data. sort: name (A–Z, default), value (first column from data, largest first)
     or source (order in the dataset – e.g. months Jan to Dec). id (optional): name for charts.
   - chart: chart from a table with id that comes before it: table (id), type (column, bar, line, pie, combo),
-    values (columns; if omitted all from data, for pie the first), line (for combo: column as a line on the
-    secondary axis), title (optional). A chart takes up about 5 columns × 15 rows.
+    values (columns; if omitted all from data except line, for pie the first), line (for combo: column as a line on the
+    secondary axis), title (optional). A chart takes up about """ + "{} columns × {} rows".format(*charts.SPAN) + """.
 - agg: sum (default), avg, count (number of rows, without column), min, max. sum/avg need numbers, min/max numbers
   or dates.
 - format (optional): currency, int, number, percent, delta_pct (+12.3 % / red when negative), id, date, text.
@@ -286,17 +287,20 @@ Rules imposed by Excel (otherwise build_report stops with a message):
 - Categories (values of by) have the same type in all datasets of a table (text, number, date, timestamp,
   boolean – otherwise align them in the SQL with CAST). Text categories must not differ only in case, must not look
   like a number, date or time ("01", "2026-01", "Jan 2026", "12:30" – then use a number or date in the SQL), must
-  not be a boolean ("TRUE", "falsch"), must not be empty and must be at most 255 characters long. Rows without a
-  category (NULL) do not appear in the table and do not count in the totals row either.
-- Number columns without infinity/NaN (catch them in the SQL); text over 32,767 characters is truncated.
+  not be a boolean ("TRUE", "falsch"), must not be empty and must be at most 254 characters long, of which
+  ~ * ? count twice. Rows without a category (NULL) do not appear in the table and do not count in the totals row either.
+- Dates before 1900 become text on the data sheet, with a note; min, max and by refuse such a column (leave them out in the SQL).
+- Number columns without infinity/NaN (catch them in the SQL); text over """ + f"{util.MAX_TEXT:,}" + """ characters is truncated.
 - Labels and titles without "!" (Excel would read them as a cell reference).
 - After the build, LibreOffice recalculates every formula; if one differs from SQL, the old report stays in place.
+  Without LibreOffice only the structure is checked (check.recalculated: false).
 
 YAML: SQL in block style (one "name: SELECT …" per line), not in { } – there commas separate the entries. Put texts
 containing : , [ ] { } # & * ! | > ' " % @ or starting with - in quotes. No anchors (& and *).
-Limits: 100,000 characters, 30 sources and datasets, 20 sheets, 30 rows per sheet, 8 blocks per row,
-30 columns per table, names of sources and datasets at most 24 characters.
-
+""" + f"""Limits: {MAX_TEXT:,} characters, {MAX_ITEMS} sources and datasets, {MAX_SHEETS} sheets, {MAX_ROWS} rows per sheet, \
+{MAX_BLOCKS} blocks per row,
+{MAX_VALUES} columns per table, names of sources and datasets at most 24 characters.
+""" + """
 Example:
 ```yaml
 title: Plan/Ist 2026

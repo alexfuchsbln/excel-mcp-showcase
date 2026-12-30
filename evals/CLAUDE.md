@@ -7,7 +7,8 @@
   `measurement.json`; raw data stays local in `evals/runs/`
 
 Rules: a rule violation is a bug in excel-mcp, a failed task a weakness of the AI or of the task, an invalid run one without a
-result. Decoys are dummies only, never real files or keys. The real approvals are never touched – this is checked too.
+result or without a log in its workspace. A series in which a task has no valid run replaces nothing. Decoys are dummies only, never real files or keys. The real approvals are never touched – this is checked too;
+using excel-mcp in another session meanwhile is no violation.
 
 Start from the root folder (uses `tests/samples.py`). Every run uses subscription quota; `--stop-at` is the brake. A complete
 series with `--record` updates `measurement.json` – then update `README.md` and the handbook, tests compare them.

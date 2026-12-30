@@ -13,7 +13,6 @@ DOUBTFUL = "Kunde;Umsatz\nNord AG;10\nSumme Consulting GmbH;20\nWest KG;#DIV/0!\
 @pytest.fixture
 def make(tmp_path, monkeypatch):
     """Report over one CSV file → (path, result, spec)."""
-    monkeypatch.setattr(access, "HOME", tmp_path.parent / f"{tmp_path.name}-home")
     monkeypatch.setattr(validate, "soffice", lambda: "soffice")  # as if it were there: no note on a missing LibreOffice
     monkeypatch.setattr(validate, "computed_values", lambda path, cells: validate._values(path, cells))
     access.add_root(tmp_path)
@@ -57,6 +56,9 @@ def test_in_the_language_of_the_report(make):
     ("Kunde;Umsatz\nNord;1\nNorth Total;1\n", "mitgelesen, sehen aber wie Summenzeilen aus: 1 (Zeile 3)"),
     ("Kunde;Umsatz\nNord;CHF 1.234,50\n", "Beträge in CHF (Umsatz), der Report zeigt EUR"),
     ("Kunde;Q1 SEK\nNord;5\n", "'Q1 SEK': SEK kann eine Währung sein"),
+    ("Kunde;Geboren\nNord;15.03.55\nWest;20.07.61\n", "'Geboren': zweistellige Jahre 30 bis 68 als 2030 bis 2068 gelesen"),
+    ("Werk;Fehlerquote %\nA;0,5\nB;1,2\n", "'Fehlerquote %': als Anteile gelesen (0,5 = 50 %)"),
+    ("Jahr;Region;Umsatz\n2026;Nord;1\n2026;Summe;1\n", "wegen des Summenworts weggelassen: 'Summe' (Zeile 3)"),
 ])
 def test_everything_that_concerns_numbers(make, csv, expected):
     path, result, _ = make(csv)
@@ -65,6 +67,14 @@ def test_everything_that_concerns_numbers(make, csv, expected):
 
 def test_rows_without_a_category(make):
     table = "sheets:\n  - {name: B, rows: [[{table: {by: kunde, values: [{label: U, data: d, column: umsatz}]}}]]}\n"
+    path, _, _ = make("Kunde;Umsatz\nNord;1\n;2\n", extra=table)
+    assert notes(path) == [("B", "Tabelle nach 'kunde': Zeilen ohne Kategorie fehlen darin (Anzahl: 1)")]
+
+
+def test_rows_without_a_category_count_once(make):
+    """Not once per value of the table."""
+    values = ", ".join(f"{{label: {agg}, data: d, column: umsatz, agg: {agg}}}" for agg in ("sum", "max", "min"))
+    table = f"sheets:\n  - {{name: B, rows: [[{{table: {{by: kunde, values: [{values}]}}}}]]}}\n"
     path, _, _ = make("Kunde;Umsatz\nNord;1\n;2\n", extra=table)
     assert notes(path) == [("B", "Tabelle nach 'kunde': Zeilen ohne Kategorie fehlen darin (Anzahl: 1)")]
 
@@ -100,8 +110,9 @@ def test_report_from_before_stays_current(make, monkeypatch):
 @needs_lo
 def test_preview_and_pdf_show_it(make, monkeypatch):
     path, _, parsed = make(DOUBTFUL)
+    home = access.HOME
     monkeypatch.undo()  # the real LibreOffice …
-    monkeypatch.setattr(access, "HOME", path.parent.parent.parent / f"{path.parent.parent.name}-home")  # … and the test's approvals
+    monkeypatch.setattr(access, "HOME", home)  # … and the test's approvals
     image, sheet, sheets, _ = report.preview(parsed, path, "Hinweise", [])
     assert image.startswith(b"\x89PNG") and sheet == "Hinweise" and sheets == ["Daten d", "Hinweise"]
     import pypdfium2
@@ -113,3 +124,10 @@ def test_preview_and_pdf_show_it(make, monkeypatch):
 def test_place_goes_in_front_of_every_wording():
     doubt = Doubt("a", de="b", en="c").at("'X': ")
     assert doubt == "'X': a" and doubt.readers == {"de": "'X': b", "en": "'X': c"}
+
+
+def test_rows_swallowed_by_a_quote(make):
+    path, result, _ = make('Nr;Region;Umsatz\n1;Ost;5\n2;"Nord;5\n3;Süd;6\n4;"West";7\n5;Mitte;8\n')
+    assert notes(path) == [("a.csv", "ein Anführungszeichen wird zu spät geschlossen, die Zelle enthält vermutlich weitere Zeilen: "
+                                     "'Region': Zeile 3 – deren Zahlen fehlen")]
+    assert "closed too late" in result["notes"][0]

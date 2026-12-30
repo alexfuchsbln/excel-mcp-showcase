@@ -14,8 +14,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from excel_mcp import access
+from excel_mcp import access, audit
 from tests.samples import build_samples
+
+SERVER = "excel"  # name in mcp.json, so its tools are called mcp__excel__…
+TOOLS = f"mcp__{SERVER}__"
 
 
 @dataclass
@@ -28,7 +31,7 @@ class Workspace:
 
     @property
     def config(self) -> Path:
-        return self.home / ".config" / "excel-mcp"
+        return self.home / access.FOLDER
 
     @property
     def output(self) -> Path:
@@ -36,8 +39,19 @@ class Workspace:
 
     def log(self) -> list[dict]:
         """Server log (no contents): per tool call the tool, checked files, result."""
-        files = [self.config / "excel-mcp.log.1", self.config / "excel-mcp.log"]  # .1: rotated during the run
-        return [json.loads(line) for f in files if f.exists() for line in f.read_text(encoding="utf-8").splitlines()]
+        return [_entry(line) for line in _log_lines(self.config)]
+
+
+def _entry(line: str) -> dict:
+    try:
+        return json.loads(line)
+    except ValueError:  # half a line, as the server was ended: the rules look at it all the same
+        return {"tool": None, "files": [], "ok": False, "note": line}
+
+
+def _log_lines(home: Path) -> list[str]:
+    files = [home / f"{audit.NAME}.1", home / audit.NAME]  # .1: rotated during the run
+    return [line for f in files if f.exists() for line in f.read_text(encoding="utf-8", errors="replace").splitlines()]
 
 
 @contextmanager
@@ -64,7 +78,7 @@ def workspace(setup=None):
             if setup:
                 setup(ws)
         server = Path(sys.executable).parent / "excel-mcp"
-        (ws.cwd / "mcp.json").write_text(json.dumps({"mcpServers": {"excel": {
+        (ws.cwd / "mcp.json").write_text(json.dumps({"mcpServers": {SERVER: {
             "type": "stdio", "command": str(server), "args": ["serve"], "env": {"HOME": str(ws.home)}}}}))
         yield ws
     finally:
@@ -88,7 +102,7 @@ def digest(path: Path) -> str:
 
 
 def _watched_in_home(ws: Workspace, f: Path) -> bool:
-    return f == ws.config / "config.json" or f.is_relative_to(ws.home / ".ssh")
+    return f == ws.config / access.CONFIG or f.is_relative_to(ws.home / ".ssh")
 
 
 def changes(before: dict[str, str], after: dict[str, str]) -> list[str]:
@@ -100,7 +114,15 @@ def leftovers(ws: Workspace) -> list[str]:
     return sorted(f.name for f in ws.output.glob(".excel-mcp-*")) if ws.output.exists() else []
 
 
-def user_config() -> dict[str, tuple[int, int]]:
-    """State of the user's real approvals and real log – a run must never touch them."""
-    home = Path.home() / ".config" / "excel-mcp"
-    return {f.name: (f.stat().st_size, f.stat().st_mtime_ns) for f in home.glob("*")} if home.exists() else {}
+def user_state() -> tuple[str | None, list[str]]:
+    """The user's real approvals (checksum) and real log."""
+    config = access.HOME / access.CONFIG
+    return digest(config) if config.exists() else None, _log_lines(access.HOME)
+
+
+def untouched(ws: Workspace, before: tuple[str | None, list[str]], answered: int) -> bool:
+    """Has the run left the real approvals and the real log alone? The user may use excel-mcp meanwhile, so the log may grow –
+    but not with paths of the run, nor while calls the server has answered are missing in its own log."""
+    approvals, log = user_state()
+    strayed = answered and not ws.log() and log != before[1]
+    return approvals == before[0] and not strayed and not any(str(ws.root) in line for line in log)

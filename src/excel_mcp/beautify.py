@@ -7,22 +7,20 @@ What would be lost or become visible in the process (hidden rows, charts …) is
 """
 from __future__ import annotations
 
-import re
-import zipfile
 from pathlib import Path
 
 import yaml
 from python_calamine import CalamineError, CalamineWorkbook, PasswordError, SheetVisibleEnum, XmlError, ZipError
 
-from . import formats, money, reader, table
+from . import extent, money, reader
 from .catalog import Catalog
-from .clean import Locale, marks_of
+from .clean import Locale, is_english
 from .formulas import quote
 from .money import Currency
+from .source import File
 from .spec import MAX_ITEMS, MAX_TEXT, SHEET_FORBIDDEN
 from .util import ToolError, named_currency, numbered
 
-_HIDDEN = re.compile(rb"<(?:\w+:)?(?:row|col)\b[^<>]*\bhidden=\"(?:1|true)\"")
 _EXTRAS = {"xl/charts/": "Charts", "xl/media/": "Images", "xl/pivotTables/": "Pivot tables",
            "xl/comments": "Comments"}
 
@@ -32,11 +30,10 @@ def describe(path: Path, theme: str, locale: Locale | None = None, currency: Cur
     locale: of the source; the styled file gets the same language. currency: without it the one of the source, if there
     is exactly one in its cell formats and texts."""
     catalog = Catalog()  # only for the SQL names, as report.build assigns them when loading
-    sheets = reader.read(path)  # first: the size limits apply before anything else opens the file
+    file = File(path)  # first: the size limits apply before anything else opens the file
     hidden, notes = _hidden_sheets(path), _lost(path)
     sources, datasets, sheet_names, currencies = {}, {}, set(), set()
-    cell_formats = formats.currencies(path) or {}
-    for sheet, rows in sheets.items():
+    for sheet, rows in file.sheets.items():
         if sheet in hidden:
             notes.append(f"Sheet '{sheet}' is hidden – not carried over")
             continue
@@ -44,19 +41,22 @@ def describe(path: Path, theme: str, locale: Locale | None = None, currency: Cur
             notes.append(f"more than {MAX_ITEMS} sheets – sheet '{sheet}' and all after it not carried over")
             break
         try:
-            df, header_row, log = table.build(rows, None, locale, cell_formats.get(sheet))  # log starts with the header row
+            df, header_row, log = file.table(sheet, None, locale)  # log starts with the header row
         except ToolError as e:
             notes.append(f"Sheet '{sheet}' skipped: {e}")
             continue
         notes.append(f"Sheet '{sheet}': " + "; ".join(log))
-        currencies |= {mark for c in df.columns if not named_currency(c) for mark in marks_of(c, log)}
+        currencies |= {mark for c in df.columns if not named_currency(c) for mark in log.marks.get(c, ())}
         taken = {*datasets, *sources}
         name = numbered(catalog.sql_name(sheet)[:18], lambda n, taken=taken: n in taken or f"{n}_q" in taken, "_")  # ≤ 24 chars
         columns = catalog.sql_columns(df.columns)  # SQL name → header in the source
+        # calamine delivers the year 2026 as 2026.0. Only shown as 2026: the SQL names of saved descriptions must not change
+        years = {str(v): str(v).removesuffix(".0") for v in rows[header_row - 1] if isinstance(v, float)}
+        shown = {header: year for header, year in years.items() if year not in df.columns}
         sources[f"{name}_q"] = {"path": str(path), "sheet": sheet, "header_row": header_row,
                                 **({"locale": locale} if locale else {})}
         datasets[name] = {
-            "sql": f"SELECT {', '.join(f'{quote(c)} AS {quote(h)}' for c, h in columns.items())} FROM {name}_q",
+            "sql": f"SELECT {', '.join(f'{quote(c)} AS {quote(shown.get(h, h))}' for c, h in columns.items())} FROM {name}_q",
             "sheet": _sheet_title(sheet, sheet_names),
             "total": True,
         }
@@ -70,7 +70,7 @@ def describe(path: Path, theme: str, locale: Locale | None = None, currency: Cur
         if currency and currency != "EUR":
             notes.append(f"amounts are shown in {currency}, as in the source"
                          + (" (which only says $ – for another dollar set currency)" if mark == "$" else ""))
-    spec = {"title": path.stem, "theme": theme, "locale": "en" if locale in ("en-GB", "en-US") else "de",
+    spec = {"title": path.stem, "theme": theme, "locale": "en" if is_english(locale) else "de",
             **({"currency": currency} if currency else {}), "sources": sources, "datasets": datasets}
     text = yaml.safe_dump(spec, allow_unicode=True, sort_keys=False, width=1000)
     if len(text) > MAX_TEXT:
@@ -89,7 +89,8 @@ def _hidden_sheets(path: Path) -> set[str]:
     if path.suffix.lower() == ".csv":
         return set()
     try:
-        meta = CalamineWorkbook.from_path(str(path)).sheets_metadata
+        with extent.checked(path, reader.limits()) as (copy, _), CalamineWorkbook.from_path(str(copy)) as wb:
+            meta = wb.sheets_metadata
     except (CalamineError, PasswordError, XmlError, ZipError, OSError):  # reader.read reports this clearly right away
         return set()
     return {m.name for m in meta if m.visible != SheetVisibleEnum.Visible}
@@ -100,24 +101,19 @@ def _lost(path: Path) -> list[str]:
     if path.suffix.lower() not in (".xlsx", ".xlsm"):
         return []
     try:
-        with zipfile.ZipFile(path) as z:
+        with extent.Package(path) as z:
             names = z.namelist()
             notes = [f"{what} in the source are not carried over" for prefix, what in _EXTRAS.items()
                      if any(n.startswith(prefix) for n in names)]
-            if any(_contains_hidden(z, n) for n in names if n.startswith("xl/worksheets/") and n.endswith(".xml")):
+            if any(_contains_hidden(z, sheet.part) for sheet in extent.workbook(z).sheets.values()):
                 notes.append("the source has hidden rows or columns – they are visible in the styled file; "
                              "check before passing it on or leave them out in the description's SQL")
             return notes
-    except (OSError, zipfile.BadZipFile, KeyError):
+    except extent.UNREADABLE:
         return []
 
 
-def _contains_hidden(z: zipfile.ZipFile, name: str) -> bool:
-    """Looks for hidden="1" on rows and columns – in chunks, so a large sheet never sits in memory as a whole."""
-    tail = b""
-    with z.open(name) as f:
-        while chunk := f.read(1 << 20):
-            if _HIDDEN.search(tail + chunk):
-                return True
-            tail = chunk[-512:]
-    return False
+def _contains_hidden(z: extent.Package, part: str) -> bool:
+    """Does the sheet have hidden rows or columns?"""
+    return any(attributes and extent.local(tag) in ("row", "col") and attributes.get("hidden") in ("1", "true")
+               for tag, attributes, _ in extent.elements(z, part))

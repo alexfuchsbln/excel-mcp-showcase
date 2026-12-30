@@ -1,11 +1,11 @@
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 import pandas as pd
 import pytest
 from openpyxl import load_workbook
 
-from excel_mcp.util import column_kind, detect_header_row, to_excel, unique_headers
+from excel_mcp.util import column_kind, detect_header_row, is_rate, maybe_rate, to_excel, unique_headers
 
 
 def test_unique_headers():
@@ -67,6 +67,9 @@ def test_ids_and_decimals(name, values, kind):
 def test_times_and_durations_as_excel_stores_them():
     assert to_excel(time(12, 0)) == 0.5 and to_excel(time(6, 0, 0, 500000)) == pytest.approx(0.25 + 0.5 / 86400)
     assert to_excel(timedelta(hours=30)) == 1.25
+    days = [date(1900, 1, 1), date(1900, 2, 28), date(1900, 3, 1)]
+    assert [to_excel(d) for d in days] == [1, 59, 61]  # Excel has a 29.02.1900
+    assert [to_excel(datetime(d.year, d.month, d.day, 12)) for d in days] == [1.5, 59.5, 61.5]
 
 
 @pytest.mark.parametrize("name,values,kind", [
@@ -88,3 +91,14 @@ def test_times_and_durations_as_excel_stores_them():
 ])
 def test_english_column_names(name, values, kind):
     assert column_kind(name, pd.Series(values, dtype=object)) == kind
+
+
+@pytest.mark.parametrize("name,values,rate,maybe", [
+    ("Marge %", [12.5, 30], True, True), ("Wachstum in Prozent", [120, 30], True, False), ("Abweichung 2025 %", [12.5, 30], True, True),
+    ("Exchange Rate", [1.08, 1.1], True, True), ("Wechselkurs", [1.08, 1.1], True, False), ("Anteil über 50 %", [12, 30], False, True),
+    ("Growth", [12, 30], False, True), ("Rate", [95, 80], False, True), ("Marge", [1200, 3000], False, False),
+    ("Exchange Qty", [5, 7], False, False), ("Exchange Fees", [3, 4], False, False), ("Umsatz", [12.5, 30], False, False),
+    ("Umsatz inkl. 19 % MwSt", [11, 23], False, False), ("MwSt 19%", [19, 38], False, False),
+    ("Auftragswert 100 %", [50, 60], False, False), ("Menge", [1, 2], False, False)])
+def test_what_a_total_may_add_up(name, values, rate, maybe):
+    assert (is_rate(name), maybe_rate(name, values)) == (rate, maybe)

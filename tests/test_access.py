@@ -1,6 +1,8 @@
 """Approved folders: reading only from approved folders, writing only into their Ausgabe/ – attacks are refused."""
 import os
 import stat
+import threading
+import time
 
 import pytest
 
@@ -286,3 +288,107 @@ def test_report_checks_the_unpacked_size_before_it_is_read(root, monkeypatch):
     monkeypatch.setattr("excel_mcp.reader.MAX_UNPACKED", 100)
     with pytest.raises(ToolError, match="unpacked"):
         access.report(str(out / "report.xlsx"))
+
+
+def test_unreadable_folders_are_reported(root):
+    """They looked like empty ones: an analysis of "all files" was silently incomplete."""
+    locked = root / "gesperrt"
+    locked.mkdir()
+    (locked / "plan.csv").write_text("a;b")
+    locked.chmod(0)
+    unreadable = []
+    try:
+        files, _ = access.list_sources("*", unreadable)
+    finally:
+        locked.chmod(0o700)
+    assert [f.name for f in files] == ["umsatz.xlsx"] and unreadable == [locked]
+
+
+def test_missing_root_is_reported(root):
+    root.rename(root.with_name("umbenannt"))
+    unreadable = []
+    assert access.list_sources("*", unreadable) == ([], False) and unreadable == [root]
+
+
+def test_another_case_is_the_same_folder(tmp_path, monkeypatch):
+    """macOS: /volumes/data is /Volumes/Data – only as text it is another folder."""
+    (tmp_path / "Data" / "sub").mkdir(parents=True)
+    if not (tmp_path / "DATA").exists():
+        pytest.skip("file system tells case apart")
+    monkeypatch.setattr(access, "HOME", tmp_path / "Person" / ".config")
+    monkeypatch.setattr(access.Path, "home", lambda: tmp_path / "Person")
+    access.HOME.mkdir(parents=True)
+    for folder in (tmp_path / "PERSON", tmp_path / "PERSON" / ".CONFIG", tmp_path.with_name(tmp_path.name.upper())):
+        with pytest.raises(ToolError, match="too broad"):
+            access.add_root(folder)
+    access.add_root(tmp_path / "Data")
+    with pytest.raises(ToolError, match="nested"):
+        access.add_root(tmp_path / "DATA" / "sub")
+    access.add_root(tmp_path / "DATA")  # now this is how paths in it are written
+    (tmp_path / "Data" / "a.csv").write_text("a")
+    assert len(access.roots()) == 1 and access.source(str(tmp_path / "DATA" / "a.csv"))
+    access.remove_root(tmp_path / "Data")
+    assert access.roots() == []
+
+
+def test_broken_config_says_how_to_go_on(tmp_path, monkeypatch):
+    """'excel-mcp approvals' ends with the same message."""
+    monkeypatch.setattr(access, "HOME", tmp_path / "home")
+    access.HOME.mkdir()
+    (access.HOME / "config.json").write_text("{}")
+    with pytest.raises(ToolError, match=r"repair or delete.*excel-mcp approve <folder>") as error:
+        access.roots()
+    assert "approvals" not in str(error.value)
+
+
+def test_files_that_belong_together_are_swapped_together(tmp_path, monkeypatch):
+    """Two builds of the same report at once: workbook and description must come from the same one."""
+    targets, swap = (tmp_path / "a.yaml", tmp_path / "a.pdf"), os.replace
+    monkeypatch.setattr(access, "replaceable", lambda _path: None)
+
+    def slowly(*args):
+        swap(*args)
+        time.sleep(0.02)
+    monkeypatch.setattr(access.os, "replace", slowly)
+    both = threading.Barrier(2)
+
+    def write(content: str) -> None:
+        with access.replacing(*targets) as temporary:
+            for tmp in temporary:
+                tmp.write_text(content)
+            both.wait()
+    for _ in range(10):
+        threads = [threading.Thread(target=write, args=(content,)) for content in "AB"]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        assert targets[0].read_text() == targets[1].read_text()
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith(".excel-mcp-")) == []
+
+
+@pytest.mark.parametrize("suffix", [".xlsx", ".yaml", ".pdf"])
+def test_no_permission_is_not_a_foreign_file(tmp_path, suffix):
+    path = tmp_path / f"a{suffix}"
+    path.write_text("x")
+    path.chmod(0)
+    with pytest.raises(PermissionError):
+        access.replaceable(path)
+
+
+@pytest.mark.parametrize("stop", [PermissionError, KeyboardInterrupt])
+def test_a_stopped_swap_brings_back_the_old_file(tmp_path, monkeypatch, stop):
+    """Also after Ctrl-C at the terminal, and still only readable for those who could read it before."""
+    targets, swap = (tmp_path / "a.yaml", tmp_path / "b.yaml"), os.replace
+    for target in targets:
+        target.write_text(access.YAML_MARKER)
+        target.chmod(0o600)
+
+    def stopped(source, target):
+        if target == targets[1]:
+            raise stop
+        swap(source, target)
+    monkeypatch.setattr(access.os, "replace", stopped)
+    with pytest.raises(stop), access.replacing(*targets) as temporary:
+        for tmp in temporary:
+            tmp.write_text("new")
+    assert [(t.read_text(), stat.S_IMODE(t.stat().st_mode)) for t in targets] == [(access.YAML_MARKER, 0o600)] * 2
+    assert sorted(tmp_path.iterdir()) == sorted(targets)

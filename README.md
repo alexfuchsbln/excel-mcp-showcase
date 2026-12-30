@@ -1,7 +1,7 @@
 # excel-mcp
 
 Claude combines **several, differently structured Excel files** with SQL and builds styled Excel reports through a local MCP
-server – **every number a live formula, recalculated independently before anything is saved**, and with **evals that measure how
+server – **every number a live formula, with LibreOffice recalculated independently before it is saved**, and with **evals that measure how
 reliably that works**. German and English files and reports, amounts in every ISO currency.
 
 > © 2026 Alexander Fuchs. All rights reserved. Shared for review only – see [LICENSE](LICENSE).
@@ -43,7 +43,7 @@ one existing file → generated report.yaml (one data sheet per sheet, totals) �
 
 - **11 fixed MCP tools.** The AI explores with SQL and describes the report in YAML; only the server writes files and formulas.
 - **Every number is verifiable.** Formula plus the value from SQL; LibreOffice recalculates a copy, and on any difference the old
-  report stays in place.
+  report stays in place. Without LibreOffice only the structure is checked, and the report says so on its notes sheet.
 - **Nothing is guessed silently.** German, British and American numbers and dates, amounts in every ISO currency; what a column
   leaves open (1,234 or 01/02/2026), a foreign currency, an error cell or a possible totals row is reported to the AI – and on a
   notes sheet in the workbook to whoever only gets the file.
@@ -53,7 +53,7 @@ one existing file → generated report.yaml (one data sheet per sheet, totals) �
 - **SQL locked down.** One SELECT per call, no file access, no extensions, no way to lift the lock.
 - **No network service.** stdio only, no outgoing connections. What the tools return to the AI goes to its provider.
 - **File contents are data, not instructions** – measured in the evals.
-- **Limits:** 50 MB per file, 2 million cells per sheet, 30 s per query, 50 rows per answer.
+- **Limits:** 50 MB per file, 2 million cells per sheet, 6 million per file, 30 s per query, 50 rows per answer.
 
 ## Repository
 

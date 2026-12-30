@@ -1,14 +1,23 @@
-"""Shared helpers: errors for the AI, finding the header row and making it unique, detecting the column kind, values
-as in Excel."""
+"""Shared helpers: errors for the AI, cleaning up when the server is ended, finding the header row and making it unique,
+detecting the column kind, values as in Excel."""
 from __future__ import annotations
 
+import errno
 import math
 import numbers
+import os
 import re
-from collections.abc import Callable, Iterable, Sequence
+import shutil
+import signal
+import tempfile
+import time as clock
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from itertools import islice
+from pathlib import Path
+from threading import Lock
 
 import pandas as pd
 from mcp.server.mcpserver.exceptions import ToolError as MCPToolError
@@ -18,6 +27,72 @@ from . import money
 
 class ToolError(MCPToolError, ValueError):
     """Error with a clear message for the AI. The MCP SDK passes the text on only for its own ToolError."""
+
+
+_REFUSED = {errno.ENOSPC, errno.EDQUOT, errno.EACCES, errno.EPERM, errno.EROFS, errno.EIO, errno.EMFILE, errno.ENFILE, errno.ESTALE,
+            errno.ETIMEDOUT}
+
+
+def by_computer(error: Exception) -> bool:
+    """Disk, permissions or drive – and not a damaged file, for which zipfile raises an OSError too."""
+    return isinstance(error, OSError) and error.errno in _REFUSED
+
+
+def refused(error: OSError) -> str:
+    """What to say if the computer refuses something: nobody has to change the input for that."""
+    if error.errno == errno.ENAMETOOLONG:
+        return "file name too long – choose a shorter one"
+    path = error.filename2 or error.filename  # of a swap the target, not the temporary file
+    place = f" {path}" if path else ""
+    return (f"the computer refused to read or write{place} ({error.strerror or type(error).__name__}) – not caused by the input: the user "
+            "has to check free disk space, permissions and whether the drive is connected")
+
+
+UNFINISHED: set[Path] = set()  # own temporary files and folders
+RUNNING: set[int] = set()  # process groups of LibreOffice
+STARTING = Lock()  # held while something of the two is created and entered
+
+
+@contextmanager
+def temporary_folder() -> Iterator[Path]:
+    """Only readable for the user, always deleted afterwards."""
+    with STARTING:
+        temporary = tempfile.TemporaryDirectory(prefix="excel-mcp-")
+        folder = Path(temporary.name)
+        UNFINISHED.add(folder)
+    try:
+        yield folder
+    finally:
+        temporary.cleanup()
+        UNFINISHED.discard(folder)
+
+
+def kill_group(group: int) -> None:
+    """Ends a process and everything it has started itself."""
+    try:
+        os.killpg(group, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):  # already ended; macOS says PermissionError until they are collected
+        pass
+
+
+def clean_up_when_ended() -> None:
+    """AI clients end the server with a signal, even during a build: then LibreOffice, which has a process group of its own,
+    is ended too and nothing unfinished stays behind. Only SIGKILL leaves no time for that."""
+    def clean_up(number, _) -> None:
+        STARTING.acquire(timeout=1)  # and never released: from here on nothing new begins
+        for _ in range(20):  # LibreOffice may still be writing
+            for group in tuple(RUNNING):
+                kill_group(group)
+            for path in tuple(UNFINISHED):
+                shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink(missing_ok=True)
+            if not any(path.exists() for path in tuple(UNFINISHED)):
+                break
+            clock.sleep(0.05)
+        signal.signal(number, signal.SIG_DFL)
+        os.kill(os.getpid(), number)
+    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        if signal.getsignal(number) != signal.SIG_IGN:  # e.g. SIGHUP under nohup
+            signal.signal(number, clean_up)
 
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufffe\uffff]")  # break the XML of an Excel table
@@ -96,6 +171,26 @@ def is_amount(name: str) -> bool:
     return _named(name, CURRENCY_HEADS, CURRENCY_WORDS + AMOUNT_WORDS)
 
 
+def is_percent(name: str) -> bool:
+    """Does the column name speak of percentages: 'Quote', 'Growth', 'Abweichung %'?"""
+    return _named(name, PERCENT_HEADS, PERCENT_WORDS)
+
+
+_RATE_IN_NAME = re.compile(r"(?<!\d)(100|\d{1,2}([.,]\d+)?)\s?%")  # "Umsatz inkl. 19 % MwSt" are amounts
+
+
+def is_rate(name: str) -> bool:
+    """Certainly percentages or exchange rates, which no total may add up."""
+    name = _RATE_IN_NAME.sub(" ", name)
+    return _named(name, ("prozent", "wechselkurs"), ("%", "percent", "percentage", "pct")) or (
+        _named(name, (), ("exchange",)) and _named(name, (), ("rate", "rates")))
+
+
+def maybe_rate(name: str, values: list) -> bool:
+    """Up to 100, "Marge" and "Rate" count as percentages, but they may be money."""
+    return is_percent(_RATE_IN_NAME.sub(" ", name)) and max((abs(v) for v in values if v is not None), default=0) <= 100
+
+
 def currencies_of(name: str) -> set[str]:
     """Marks (money.py) in a column name: 'Amount USD', 'amount_chf', 'umsatz_sek' and 'Q1 (TRY)' – but not 'Dauer SEK',
     'Teile NOK' or 'sales_all' (unsure_codes)."""
@@ -140,7 +235,7 @@ def column_kind(name: str, series: pd.Series, money: bool = False) -> str:
     english = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name)  # CustomerID, NetSales
     if _named(name, (), ("exchange",)):  # Exchange Rate EUR/USD: neither percent nor amount
         return "number"
-    if _named(name, PERCENT_HEADS, PERCENT_WORDS) and nums.abs().max() <= 1.5:
+    if is_percent(name) and nums.abs().max() <= 1.5:
         return "percent"
     if (whole and _named(english, (), ENGLISH_IDS, last=True) and tokenize(name) not in (["number"], ["total", "number"])
             and not _named(name, CURRENCY_HEADS, ("ist", "plan", "per", "by", "for"))):
@@ -156,16 +251,19 @@ def column_kind(name: str, series: pd.Series, money: bool = False) -> str:
 
 
 def to_excel(value):
-    """Value as Excel stores it: date/time as serial number (days since 1899-12-30), time of day and duration as a
-    fraction of days, Decimal as float, NaN/±inf empty. Report and check thus compare the same representation."""
+    """Value as Excel stores it: date/time as serial number (days since 1899-12-30, one less before 1900-03-01, as Excel
+    counts a 29.02.1900), time of day and duration as a fraction of days, Decimal as float, NaN/±inf empty. Report and check
+    thus compare the same representation."""
     if value is None or (isinstance(value, float) and not math.isfinite(value)):
         return None
     if isinstance(value, Decimal):
         return float(value)
     if isinstance(value, datetime):
-        return (value.replace(tzinfo=None) - datetime(1899, 12, 30)).total_seconds() / 86400
+        days = (value.replace(tzinfo=None) - datetime(1899, 12, 30)).total_seconds() / 86400
+        return days if days >= 61 else days - 1
     if isinstance(value, date):
-        return (value - date(1899, 12, 30)).days
+        days = (value - date(1899, 12, 30)).days
+        return days if days >= 61 else days - 1
     if isinstance(value, time):
         return (value.hour * 3600 + value.minute * 60 + value.second + value.microsecond / 1e6) / 86400
     if isinstance(value, timedelta):

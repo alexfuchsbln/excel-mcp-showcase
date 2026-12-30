@@ -3,20 +3,30 @@ from datetime import date, datetime, time
 import pandas as pd
 import pytest
 
-from excel_mcp.clean import AMBIGUOUS, clean_dataframe, decimal_marks, parse_date, parse_number
+from excel_mcp.clean import AMBIGUOUS, clean_dataframe, decimal_marks, parse_date
+from excel_mcp.doubts import Doubt
 
 
 @pytest.mark.parametrize("raw,decimal,expected", [
     ("1.234,56", ",", 1234.56), ("1234,5", ",", 1234.5), ("-12,00 €", ",", -12.0), ("1,234.56", ".", 1234.56),
     ("42", ",", 42.0), ("0", ".", 0.0), ("12,5%", ",", 0.125), ("1.234.567", ",", 1234567.0), ("1.234", ".", 1.234),
-    ("1,234.56", ",", None), ("abc", ",", None), ("", ",", None),
+    ("1,234.56", ",", 1234.56),  # the value itself decides
+    ("abc", ",", None),
     ("$1,234.50", ".", 1234.5), ("-£99", ".", -99.0), ("1,234.50 USD", ".", 1234.5), ("($1,234.50)", ".", -1234.5),
     ("(-5)", ".", None), ("(5", ".", None), ("1.234,50-", ",", -1234.5), ("$ -", ".", 0.0), ("-", ".", None), (".50", ".", 0.5),
     ("1 234 567", ",", 1234567.0), ("555 123 4567", ",", None), ("0.30000000000000004", ".", 0.30000000000000004),
     ("1234567890123456", ",", None),  # no Excel number holds more than 15 digits: identifier, stays text
 ])
 def test_parse_number(raw, decimal, expected):
-    assert parse_number(raw, decimal) == expected
+    """None: stays text."""
+    out, _ = clean_dataframe(pd.DataFrame({"Betrag": [raw]}), "de" if decimal == "," else "en-US")
+    value = out["Betrag"][0]
+    assert value == (raw if expected is None else expected) and isinstance(value, str) == (expected is None)
+
+
+def test_empty_text_is_no_number():
+    out, _ = clean_dataframe(pd.DataFrame({"K": ["a", "b"], "Betrag": ["", "5"]}))
+    assert pd.isna(out["Betrag"][0]) and out["Betrag"][1] == 5
 
 
 @pytest.mark.parametrize("texts,expected", [
@@ -211,3 +221,52 @@ def test_percentages_next_to_plain_numbers_stay_text(values, expected):
     out, log = clean_dataframe(pd.DataFrame({"a": pd.Series(values, dtype=object)}))
     assert out["a"].tolist() == (expected or ["12,5 %", "8"])
     assert any("percentages and plain numbers" in line for line in log) == (expected is None)
+
+
+@pytest.mark.parametrize("texts", [["01.1", "01.10"], ["001.234", "002.000"], ["-0123", "17"], ["01.02.03.04", "5"]])
+def test_leading_zeros_with_point_or_minus_stay_text(texts):
+    """01.1 and 01.10 both became 1.1: two items in one group."""
+    out, _ = clean_dataframe(pd.DataFrame({"Pos": texts}))
+    assert out["Pos"].tolist() == texts
+
+
+@pytest.mark.parametrize("texts,expected", [
+    (["0.5", "-0.25"], [0.5, -0.25]), (["001234,50", "000017,10"], [1234.5, 17.1]), (["0,5", "0"], [0.5, 0]),
+    (["01.02.2026", "15.03.2026"], [datetime(2026, 2, 1), datetime(2026, 3, 15)]), (["CHF 05.50", "CHF 7.25"], [5.5, 7.25]),
+])
+def test_not_every_leading_zero_is_an_identifier(texts, expected):
+    assert clean_dataframe(pd.DataFrame({"a": texts}))[0]["a"].tolist() == expected
+
+
+@pytest.mark.parametrize("texts,locale,ambiguous", [
+    (["15.03.55", "20.07.61"], None, False), (["01/02/55", "03/04/61"], None, True), (["01/02/55", "03/04/61"], "en-GB", False)])
+def test_two_digit_years_are_a_doubt(texts, locale, ambiguous):
+    """Birthdays 100 years too late: only open_sources said so, the report was silent."""
+    out, [note] = clean_dataframe(pd.DataFrame({"a": texts}), locale)
+    assert out["a"][0].year == 2055 and isinstance(note, Doubt) and "two-digit years" in note
+    assert "2055" not in note and "zweistellige Jahre" in note.readers["de"] and "two-digit years" in note.readers["en"]
+    assert (AMBIGUOUS in note) == ("mehrdeutige" in note.readers["de"]) == ("ambiguous" in note.readers["en"]) == ambiguous
+
+
+@pytest.mark.parametrize("texts,locale,expected", [
+    (["1200.50", "00.00"], None, [1200.5, 0]), (["001234.50", "000017.10"], "en-US", [1234.5, 17.1])])
+def test_padded_amounts_stay_numbers(texts, locale, expected):
+    """In a column named as money 00.00 is an amount, elsewhere it may be an item number."""
+    assert clean_dataframe(pd.DataFrame({"Betrag": texts}), locale)[0]["Betrag"].tolist() == expected
+    assert clean_dataframe(pd.DataFrame({"Pos": texts}), locale)[0]["Pos"].tolist() == texts
+
+
+def test_leading_zero_with_point_is_reported():
+    """07.50 may be a number after all: as text the largest value silently was 9.75 instead of 10.25."""
+    out, [note] = clean_dataframe(pd.DataFrame({"Stunden": ["07.50", "10.25", "9.75"]}))
+    assert out["Stunden"].tolist() == ["07.50", "10.25", "9.75"]
+    assert isinstance(note, Doubt) and note.startswith("'Stunden': ") and "bleiben Text" in note.readers["de"]
+    for texts in (["001.234.567", "950.000"], ["-0123", "17"]):
+        out, [note] = clean_dataframe(pd.DataFrame({"Menge": texts}))
+        assert out["Menge"].tolist() == texts and isinstance(note, Doubt)
+    assert clean_dataframe(pd.DataFrame({"PLZ": ["01067", "10115"], "Datum": ["01.02.2026", "offen"]}))[1] == []
+
+
+def test_currency_in_the_texts_makes_padded_values_amounts():
+    out, _ = clean_dataframe(pd.DataFrame({"Belopp": ["$1200.50", "00.00"]}))
+    assert out["Belopp"].tolist() == [1200.5, 0]

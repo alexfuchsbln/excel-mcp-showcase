@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 from openpyxl import load_workbook
 
-from excel_mcp import access, beautify, money, report, spec
+from excel_mcp import access, beautify, money, report, source, spec
 from excel_mcp.clean import clean_dataframe
 from excel_mcp.util import ToolError, column_kind, named_currency
 
@@ -69,8 +69,7 @@ def test_column_with_a_currency_holds_amounts():
 
 
 @pytest.fixture
-def folder(tmp_path, monkeypatch):
-    monkeypatch.setattr(access, "HOME", tmp_path.parent / f"{tmp_path.name}-home")
+def folder(tmp_path):
     access.add_root(tmp_path)
     return tmp_path
 
@@ -137,7 +136,17 @@ def test_columns_fit_long_numbers(folder):
 
 def test_many_and_long_texts_take_no_time():
     long = pd.DataFrame({"a": [f"Customer {i} TOP" for i in range(50_000)], "b": ["$" * 20] * 50_000})
-    start = time.perf_counter()
+    start = time.thread_time()
     clean_dataframe(long)
     clean_dataframe(pd.DataFrame({"a": ["$5 " * 10_000] * 1000}))
-    assert time.perf_counter() - start < 6
+    assert time.thread_time() - start < 6
+
+
+def test_a_header_cannot_name_the_currency_of_another_column(folder):
+    """The currency was read back from the wording of the notes."""
+    forged = [f"Menge': {text}" for text in ("numbers converted (USD)", "cell format (USD)")]
+    (folder / "a.csv").write_text(f"Region;Menge;{';'.join(forged)}\nNord;5; x;y\nSüd;7; z;w\n", encoding="utf-8")
+    text = beautify.describe(folder / "a.csv", "corporate")[0]
+    assert "currency" not in spec.parse_spec(text).model_fields_set
+    _, _, notes = source.File(folder / "a.csv").table("a")
+    assert not notes.marks and not notes.unnamed

@@ -28,6 +28,17 @@ def family(sql_type: str) -> str | None:
     return next((name for name, pattern in FAMILIES.items() if pattern.fullmatch(sql_type)), None)
 
 
+def shown(value, number_format: str) -> str:
+    """Roughly how Excel shows a number – for the column width."""
+    positive = number_format.split(";")[0].replace('"', "")
+    if not (digits := re.search(r"(#,##)?0(?:\.(0+))?", positive)):  # text or date
+        return str(value)
+    if "%" in positive:
+        value *= 100
+    number = f"{value:{',' if digits[1] else ''}.{len(digits[2] or '')}f}"
+    return positive[:digits.start()] + number + positive[digits.end():]
+
+
 def _like_number(text: str) -> bool:
     """Does Excel's criteria parser read the text as a number, date or time? Digits with separators, parentheses,
     exponent or month names: 2026-01, 01/2026, Jan 2026, 1/2, 12:30, 2 PM, (5), +5, 3e5 – not "+1+1"."""
@@ -46,7 +57,8 @@ def check_categories(categories: list, by: str) -> None:
         if not k.strip():
             raise ToolError(f"Category in '{by}' is empty – {hint}, e.g. coalesce(nullif({by}, ''), '(none)')")
         if 1 + len(k) + sum(map(k.count, "~*?")) > 255:  # criterion: = in front, wildcards escaped
-            raise ToolError(f"Category in '{by}' is longer than 255 characters – Excel compares only that many; {hint}")
+            raise ToolError(f"Category in '{by}' is too long – at most 254 characters, of which ~ * ? count twice: Excel "
+                            f"compares only 255, with = in front; {hint}")
         if k.strip().casefold() in _TRUTH:
             raise ToolError(f"Category '{k}' is a boolean for Excel – {hint}, e.g. with text in front")
         if _like_number(k):

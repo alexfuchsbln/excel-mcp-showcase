@@ -15,7 +15,7 @@ from packaging.requirements import Requirement
 
 ROOT = "excel-report-mcp"
 ALLOWED = {  # SPDX identifiers and classifier names of permissive licences
-    "MIT", "MIT License", "BSD-2-Clause", "BSD-3-Clause", "BSD License", "0BSD", "Apache-2.0", "Apache Software License",
+    "MIT", "MIT License", "MIT-0", "BSD-2-Clause", "BSD-3-Clause", "BSD License", "0BSD", "Apache-2.0", "Apache Software License",
     "PSF-2.0", "Python Software Foundation License", "ISC", "ISC License (ISCL)", "Zlib", "CC0-1.0", "Unlicense",
 }
 
@@ -65,22 +65,24 @@ def allowed(name: str, version: str, lic: str) -> bool:
 
 
 def walk(root: str) -> tuple[dict[str, tuple[str, str]], list[str]]:
-    """All dependencies (without extras): name → (version, licence), plus missing packages."""
+    """All dependencies: name → (version, licence), plus missing packages. Of the extras those that a package asks for,
+    like pyjwt[crypto]."""
     found: dict[str, tuple[str, str]] = {}
-    missing, todo = [], [root]
+    missing, todo, seen = [], [(root, "")], set()
     while todo:
-        name = todo.pop()
-        if norm(name) in found or name in missing:
+        name, extra = todo.pop()
+        if (norm(name), extra) in seen:
             continue
+        seen.add((norm(name), extra))
         try:
             dist = distribution(name)
         except PackageNotFoundError:
-            missing.append(name)
+            missing += [name] if name not in missing else []
             continue
         found[norm(name)] = (dist.version, license_of(dist))
         for req in map(Requirement, dist.requires or []):
-            if not req.marker or req.marker.evaluate({"extra": ""}):  # without extras and other platforms
-                todo.append(req.name)
+            if not req.marker or req.marker.evaluate({"extra": extra}):  # without other platforms
+                todo += [(req.name, wanted) for wanted in ("", *req.extras)]
     found.pop(norm(root), None)
     return found, missing
 

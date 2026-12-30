@@ -2,6 +2,7 @@
 import json
 import os
 import stat
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from excel_mcp import access, audit
@@ -37,3 +38,39 @@ def test_files_are_logged_once(tmp_path, monkeypatch):
     monkeypatch.setattr(access, "HOME", tmp_path / "home")
     audit.record("beautify_workbook", [Path("/a.xlsx"), Path("/b.xlsx"), Path("/a.xlsx")])
     assert json.loads((access.HOME / "excel-mcp.log").read_text())["files"] == ["/a.xlsx", "/b.xlsx"]
+
+
+def test_rotation_loses_nothing(monkeypatch):
+    """Two calls saw the full log at the same moment: the second replaced the archive with a log of one line."""
+    monkeypatch.setattr(audit, "MAX_BYTES", 5000)
+    log, old = access.ensure_home() / "excel-mcp.log", access.HOME / "excel-mcp.log.1"
+    for _ in range(30):
+        old.unlink(missing_ok=True)
+        log.write_text("x" * 6000 + "\n")
+        with ThreadPoolExecutor(8) as pool:
+            assert all(pool.map(lambda _: audit.record("query"), range(8)))
+        assert old.read_text().startswith("x" * 6000)
+        assert len((log.read_text() + old.read_text()).splitlines()) == 9
+
+
+def test_log_that_cannot_be_written(monkeypatch, capsys):
+    (access.ensure_home() / "excel-mcp.log").mkdir()
+    assert audit.record("query") is False
+    assert "log not written" in capsys.readouterr().err
+
+
+def test_log_and_stderr_that_cannot_be_written(monkeypatch):
+    (access.ensure_home() / "excel-mcp.log").mkdir()
+
+    class Closed:
+        def write(self, _):
+            raise BrokenPipeError
+    monkeypatch.setattr("sys.stderr", Closed())
+    assert audit.record("query") is False
+
+
+def test_file_name_that_is_no_utf8():
+    """Possible on Linux: the whole line was missing, also for the other files of the call."""
+    names = ["/daten/umsatz.xlsx", "/daten/alt\udce4.csv"]
+    assert audit.record("open_sources", map(Path, names)) is True
+    assert json.loads((access.HOME / "excel-mcp.log").read_text(encoding="utf-8"))["files"] == names

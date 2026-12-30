@@ -8,9 +8,7 @@ from __future__ import annotations
 
 import os
 import shutil
-import signal
 import subprocess
-import tempfile
 import zipfile
 from collections import Counter
 from collections.abc import Iterator
@@ -20,7 +18,7 @@ from pathlib import Path
 
 from openpyxl import load_workbook
 
-from .util import ToolError, cell_text, to_excel
+from .util import RUNNING, STARTING, ToolError, cell_text, kill_group, temporary_folder, to_excel
 
 TIMEOUT = 90  # seconds per LibreOffice run
 MAX_CELLS = 20_000_000  # per sheet when reading a workbook: data sheets with 2 million cells and room for formulas
@@ -52,26 +50,25 @@ def converted(path: Path, target: str, locale: str = "de-DE") -> Iterator[Path]:
     exe = soffice()
     if not exe:
         raise ToolError("LibreOffice (soffice) is not installed")
-    with tempfile.TemporaryDirectory(prefix="excel-mcp-") as tmp:
-        tmp = Path(tmp)
+    with temporary_folder() as tmp:
         (tmp / "profile/user").mkdir(parents=True)
         (tmp / "profile/user/registrymodifications.xcu").write_text(_PROFILE.format(locale=locale), encoding="utf-8")
         src = tmp / "src" / path.name  # copy: otherwise LibreOffice puts a lock file next to the source
         src.parent.mkdir()
         shutil.copyfile(path, src)
-        proc = subprocess.Popen(
-            [exe, f"-env:UserInstallation={(tmp / 'profile').as_uri()}", "--headless", "--norestore",
-             "--convert-to", target, "--outdir", str(tmp / "out"), str(src)],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, env={**os.environ, "HOME": str(tmp)})
+        with STARTING:
+            proc = subprocess.Popen(
+                [exe, f"-env:UserInstallation={(tmp / 'profile').as_uri()}", "--headless", "--norestore",
+                 "--convert-to", target, "--outdir", str(tmp / "out"), str(src)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, env={**os.environ, "HOME": str(tmp)})
+            RUNNING.add(proc.pid)
         try:
             _, err = proc.communicate(timeout=TIMEOUT)
         except subprocess.TimeoutExpired as e:
             raise ToolError(f"LibreOffice did not respond within {TIMEOUT} s") from e
         finally:  # also end processes that LibreOffice started itself
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            kill_group(proc.pid)
+            RUNNING.discard(proc.pid)
             proc.wait()
         out = tmp / "out" / f"{src.stem}.{target.split(':')[0]}"
         if proc.returncode or not out.exists():
@@ -106,20 +103,21 @@ def _values(path: Path, cells: set[tuple[str, str]]) -> dict[tuple[str, str], ob
         wb.close()
 
 
-def computed_values(path: Path, cells: set[tuple[str, str]] | None = None) -> dict[tuple[str, str], object]:
-    """(sheet, cell) → value recalculated by LibreOffice, for every formula cell (stored values do not count)."""
-    cells = formula_cells(path) if cells is None else cells
+def computed_values(path: Path, cells: set[tuple[str, str]]) -> dict[tuple[str, str], object]:
+    """(sheet, cell) → value recalculated by LibreOffice, for the given formula cells (stored values do not count)."""
     if not cells:
         return {}
     with converted(path, "xlsx:Calc MS Excel 2007 XML") as recalculated:
         return _values(recalculated, cells)
 
 
-def compare(path: Path, expected: dict[tuple[str, str], object], stored: bool = False) -> dict:
+def compare(path: Path, expected: dict[tuple[str, str], object], stored: bool = False,
+            slack: dict[tuple[str, str], float] | None = None) -> dict:
     """Check: the formula cells must be exactly the expected ones (checked even without LibreOffice), and each must
     yield its expected value – recalculated by LibreOffice (only for own, freshly written workbooks; skipped without
     LibreOffice) or, with stored=True, the values stored in the file (for existing reports).
-    Empty text and an empty cell count as equal."""
+    slack: what a cell may be off by, because its numbers are rounded in the workbook. Empty text and an empty cell count
+    as equal."""
     found = formula_cells(path)
     errors = [f"{s}!{c}: formula without expected value" for s, c in sorted(found - expected.keys())]
     errors += [f"{s}!{c}: expected formula missing" for s, c in sorted(expected.keys() - found)]
@@ -133,7 +131,7 @@ def compare(path: Path, expected: dict[tuple[str, str], object], stored: bool = 
             got, want = values[(sheet, coord)], expected[(sheet, coord)]
             if isinstance(got, str) and got.startswith(ERRORS):
                 errors.append(f"{sheet}!{coord}: {got}")
-            elif not _same(to_excel(got), to_excel(want)):
+            elif not _same(to_excel(got), to_excel(want), (slack or {}).get((sheet, coord), 0)):
                 result["mismatches"].append(f"{sheet}!{coord}: formula {got!r}, expected {want!r}")
         result["recalculated"] = not stored
     result["ok"] = not result["mismatches"] and not errors
@@ -178,13 +176,14 @@ def _stored(value):
     if value is None or isinstance(value, bool):
         return value
     if isinstance(value, (int, float)):
-        return float(f"{round(value * 86_400_000) / 86_400_000 if temporal else value:.15g}")
+        value = float(f"{round(value * 86_400_000) / 86_400_000 if temporal else value:.16g}")  # as XlsxWriter writes it
+        return float(f"{value:.15g}")
     return cell_text(str(value)) or None
 
 
-def _same(a, b) -> bool:
+def _same(a, b, slack: float = 0) -> bool:
     if a in (None, "") and b in (None, ""):
         return True
     if isinstance(a, (int, float)) and isinstance(b, (int, float)):
-        return abs(a - b) <= 1e-9 * max(1.0, abs(a), abs(b))
+        return abs(a - b) <= 1e-9 * max(1.0, abs(a), abs(b)) + slack
     return a == b
