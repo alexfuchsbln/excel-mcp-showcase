@@ -119,8 +119,8 @@ def _is_ole(path: Path) -> bool:
 
 def check(path: Path, limits: Limits, copy: Path | None = None) -> dict[str, array]:
     """Rejects an xlsx/xlsm/ods file that is larger than allowed or damaged, and otherwise writes the copy for calamine.
-    Returns the error cells (#DIV/0! …) and formulas without a stored value (+ NO_RESULT) of xlsx/xlsm found on the way:
-    sheet → row * ROW + column, 1-based – calamine delivers them as empty. Empty for ods."""
+    Returns the error cells (#DIV/0! …) and, of xlsx/xlsm, formulas without a stored value (+ NO_RESULT) found on the way:
+    sheet → row * ROW + column, 1-based – calamine delivers them as empty."""
     size = Size(path, limits)
     ods = path.suffix.lower() == ".ods"
     try:
@@ -433,13 +433,16 @@ def _path(folder: str, target: str) -> str:
 
 
 def _ods(z: Package, size: Size) -> dict[str, array]:
-    """Rows up to the last filled one, columns up to the last filled cell; errors arrive as text, so none are returned."""
+    """Rows up to the last filled one, columns up to the last filled cell. Returns the error cells like _xlsx: whether calamine
+    delivers their text, 0 or nothing depends on its version and on the program that wrote the file."""
     with z.open("META-INF/manifest.xml") as manifest:
         if b"encryption-data" in manifest.read(CHUNK):
             raise ToolError(f"File is password-protected: {size.path.name}")
     height = repeat = width = filled_width = row_chars = 0  # of the table and its open row
     chars = times = 0  # of the open cell
     in_table = in_row = in_cell = filled = False
+    found: dict[str, array] = {}
+    marked, errors = array("Q"), []  # of the table; columns in the open row
     for tag, new, text in elements(z, "content.xml"):
         if in_cell:
             chars += len(text)
@@ -461,11 +464,13 @@ def _ods(z: Package, size: Size) -> dict[str, array]:
                 height += repeat
                 if filled_width:
                     size.reach(height, filled_width)
+                marked.extend(row * ROW + column for column in errors for row in range(height - repeat + 1, height + 1))
                 size.text(row_chars * repeat)
             elif in_row:
                 raise Damaged("a row within a row")
             else:
                 repeat, width, filled_width, row_chars = _repeated(new, "table:number-rows-repeated"), 0, 0, 0
+                errors = []
             in_row = new is not None
         elif tag == "table:table":
             if new is not None and in_table:
@@ -474,11 +479,19 @@ def _ods(z: Package, size: Size) -> dict[str, array]:
             if in_table:
                 size.sheet()
                 height = 0
+                name = new.get("table:name", "")
+                if name in found:
+                    raise Damaged("two sheets with the same name")
+                marked = found[name] = array("Q")
         elif new is not None and tag in _CELLS:
             in_cell, times = True, _repeated(new, "table:number-columns-repeated")
             values = [v for k, v in new.items() if k.startswith("office:") or k == "table:formula"]
             filled, chars = bool(values), sum(map(len, values))  # calamine fills and copies it from the attributes alone
-    return {}
+            if filled and new.get("calcext:value-type") == "error":
+                if width + times > size.limits.columns:
+                    size.reach(1, width + times)
+                errors += range(width + 1, width + times + 1)
+    return found
 
 
 def _repeated(attributes: dict[str, str], name: str) -> int:

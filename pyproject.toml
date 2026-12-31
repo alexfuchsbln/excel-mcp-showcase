@@ -17,7 +17,7 @@ dependencies = [
   "pandas>=2.2",
   "pydantic>=2",
   "pypdfium2==5.15.2",  # licence reviewed in the gate as an exception for exactly this version
-  "python-calamine>=0.4",
+  "python-calamine>=0.10,<0.13",  # reads the values; 0.12 changed them without a word, so new versions are tested first
   "pyyaml>=6",
   "xlsxwriter>=3.2",
 ]

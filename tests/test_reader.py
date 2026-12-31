@@ -481,6 +481,29 @@ def test_cells_of_all_sheets_together_are_limited(tmp_path, monkeypatch):
             read(tmp_path / name)
 
 
+@pytest.mark.parametrize("value", ['office:value-type="string" office:string-value=""', 'office:value-type="float" office:value="0"'])
+def test_error_cells_in_ods_do_not_depend_on_calamine(tmp_path, value):
+    """Version 0.12 delivers them as empty, 0.10 as their text – and either one as 0 if the file says 0 besides."""
+    error = (f'<table:table-cell {value} calcext:value-type="error" table:number-columns-repeated="2">'
+             "<text:p>#DIV/0!</text:p></table:table-cell>")
+    text = '<table:table-cell office:value-type="string"><text:p>a</text:p></table:table-cell>'
+    ods(tmp_path / "a.ods", f'<table:table-row>{text}</table:table-row><table:table-row table:number-rows-repeated="2">{text}{error}'
+        f'</table:table-row></table:table><table:table table:name="A &amp; B&apos;s"><table:table-row>{error}{text}</table:table-row>')
+    sheets = read(tmp_path / "a.ods")
+    assert [row[:3] for row in sheets["S"]][1:] == [["a", ERROR, ERROR]] * 2 and sheets["S"][0][0] == "a"
+    assert sheets["A & B's"] == [[ERROR, ERROR, "a"]]
+
+
+def test_sheet_names_in_ods(tmp_path):
+    """A raw tab is read as a space by XML parsers, not by calamine; error cells of a sheet must not end up in another."""
+    row = '<table:table-row><table:table-cell office:value-type="string"><text:p>a</text:p></table:table-cell></table:table-row>'
+    ods(tmp_path / "a.ods", f'{row}</table:table><table:table table:name="T\tU\nV">{row}')
+    assert list(read(tmp_path / "a.ods").values()) == [[["a"]], [["a"]]]
+    ods(tmp_path / "b.ods", f'{row}</table:table><table:table table:name="S">{row}')
+    with pytest.raises(ToolError, match="damaged .two sheets with the same name"):
+        read(tmp_path / "b.ods")
+
+
 def test_empty_repeats_in_ods_are_fine(tmp_path):
     """LibreOffice writes empty rows and columns up to the edge as a repetition – that is not a bomb."""
     rows = ('<table:table-row><table:table-cell office:value-type="string"><text:p>a</text:p></table:table-cell>'

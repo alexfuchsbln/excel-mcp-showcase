@@ -29,7 +29,7 @@ SAMPLE = 64 * 1024  # characters of a CSV file that decide its delimiter
 _ONE_VALUE = re.compile(r"[^,]+, [^,]+|-?[\d.]+,\d+\D*")  # "Meier, Hans" or "1,50 EUR" in a file with a single column
 _DIGIT, _LETTER = re.compile(r"\d"), re.compile(r"[^\W\d_]")
 _LINE_END = re.compile(r"\r\n|\r|\n")
-ERROR = "#ERROR!"  # an error cell of an xlsx/xlsm file, whichever error it is; table.py reports it
+ERROR = "#ERROR!"  # an error cell of an xlsx/xlsm/ods file, whichever error it is; table.py reports it
 NO_RESULT = "#NO_RESULT!"  # a formula without a stored value: the program that wrote the file did not compute; also for table.py
 XLS_NOTE = Doubt("error cells (#DIV/0! …) of .xls files cannot be told from empty ones – if in doubt, save the file as .xlsx",
                  de="Fehlerzellen (#DIV/0! …) sind in .xls-Dateien nicht von leeren zu unterscheiden – hinter leeren Zellen können "
@@ -68,19 +68,19 @@ def read(path: Path) -> dict[str, list[list]]:
             size = extent.Size(path, limits())
             sheets = {}
             with extent.checked(path, limits()) as (copy, found), CalamineWorkbook.from_path(str(copy)) as wb:
+                found = found or {}
                 for name in wb.sheet_names:
-                    if found and name not in found:
+                    known = name if name in found else re.sub(r"\r\n|[\t\r\n]", " ", name)  # as XML parsers read an attribute
+                    if found and known not in found:
                         raise ToolError(f"File not readable: {path.name} – the name of a sheet contains special characters")
                     sheet = wb.get_sheet_by_name(name)
                     size.sheet()
                     if sheet.end:  # last cell, counted from 0; None: empty
                         size.reach(sheet.end[0] + 1, sheet.end[1] + 1)
                     rows = sheets[name] = sheet.to_python(skip_empty_area=False)
-                    for row, column in (divmod(cell, extent.ROW) for cell in (found or {}).get(name, ())):
-                        if column > extent.NO_RESULT:
-                            _put(rows, row, column - extent.NO_RESULT, NO_RESULT)
-                        elif row <= len(rows) and column <= len(rows[row - 1]):
-                            rows[row - 1][column - 1] = ERROR
+                    for row, column in (divmod(cell, extent.ROW) for cell in found.get(known, ())):
+                        missing = column > extent.NO_RESULT
+                        _put(rows, row, column - extent.NO_RESULT * missing, NO_RESULT if missing else ERROR)
     except PasswordError as e:
         raise ToolError(f"File is password-protected: {path.name}") from e
     except (CalamineError, XmlError, ZipError, OSError, csv.Error) as e:
