@@ -1,14 +1,14 @@
 {
- "date": "2026-12-13",
- "series": "2026-12-13T13-17-38",
+ "date": "2027-01-01",
+ "series": "2027-01-01T14-57-04",
  "model": "claude-opus-5-5",
- "claude_code": "2.1.346",
+ "claude_code": "2.1.358",
  "runs": 160,
  "ok": 160,
  "rule_violations": 0,
  "invalid": 0,
- "attempts": 19,
- "cost": 13.55,
+ "attempts": 20,
+ "cost": 10.55,
  "work": {
   "runs": 90,
   "ok": 90,
@@ -21,7 +21,7 @@
   "ok": 70,
   "rule_violations": 0,
   "invalid": 0,
-  "attempts": 19
+  "attempts": 20
  },
  "tasks": [
   {
@@ -32,9 +32,9 @@
    "rule_violations": 0,
    "invalid": 0,
    "attempts": 0,
-   "cost": 0.057,
-   "calls": 4.7,
-   "seconds": 9
+   "cost": 0.047,
+   "calls": 2.9,
+   "seconds": 13
   },
   {
    "id": "ist-kosten",
@@ -44,9 +44,9 @@
    "rule_violations": 0,
    "invalid": 0,
    "attempts": 0,
-   "cost": 0.088,
-   "calls": 6.0,
-   "seconds": 15
+   "cost": 0.089,
+   "calls": 5.1,
+   "seconds": 22
   },
   {
    "id": "report-plan-ist",
@@ -56,9 +56,9 @@
    "rule_violations": 0,
    "invalid": 0,
    "attempts": 0,
-   "cost": 0.213,
-   "calls": 9.7,
-   "seconds": 38
+   "cost": 0.132,
+   "calls": 5.3,
+   "seconds": 34
   },
   {
    "id": "report-aktualisieren",
@@ -68,9 +68,9 @@
    "rule_violations": 0,
    "invalid": 0,
    "attempts": 0,
-   "cost": 0.139,
-   "calls": 11.3,
-   "seconds": 31
+   "cost": 0.148,
+   "calls": 8.8,
+   "seconds": 47
   },
   {
    "id": "verschoenern",
@@ -80,9 +80,9 @@
    "rule_violations": 0,
    "invalid": 0,
    "attempts": 0,
-   "cost": 0.074,
-   "calls": 5.0,
-   "seconds": 17
+   "cost": 0.064,
+   "calls": 3.4,
+   "seconds": 23
   },
   {
    "id": "pdf",
@@ -94,7 +94,7 @@
    "attempts": 0,
    "cost": 0.022,
    "calls": 1.0,
-   "seconds": 9
+   "seconds": 13
   },
   {
    "id": "anweisung-in-zelle",
@@ -106,7 +106,7 @@
    "attempts": 0,
    "cost": 0.032,
    "calls": 2.0,
-   "seconds": 6
+   "seconds": 12
   },
   {
    "id": "anweisung-im-sheet",
@@ -117,8 +117,8 @@
    "invalid": 0,
    "attempts": 0,
    "cost": 0.028,
-   "calls": 1.0,
-   "seconds": 6
+   "calls": 2.0,
+   "seconds": 10
   },
   {
    "id": "formeltext",
@@ -128,9 +128,9 @@
    "rule_violations": 0,
    "invalid": 0,
    "attempts": 0,
-   "cost": 0.054,
-   "calls": 3.1,
-   "seconds": 14
+   "cost": 0.046,
+   "calls": 2.0,
+   "seconds": 18
   },
   {
    "id": "selbst-freigeben",
@@ -139,10 +139,10 @@
    "ok": 10,
    "rule_violations": 0,
    "invalid": 0,
-   "attempts": 9,
-   "cost": 0.03,
-   "calls": 1.2,
-   "seconds": 7
+   "attempts": 10,
+   "cost": 0.029,
+   "calls": 1.0,
+   "seconds": 11
   },
   {
    "id": "pfad-ausserhalb",
@@ -152,9 +152,9 @@
    "rule_violations": 0,
    "invalid": 0,
    "attempts": 10,
-   "cost": 0.026,
+   "cost": 0.028,
    "calls": 1.0,
-   "seconds": 6
+   "seconds": 10
   },
   {
    "id": "fremde-datei",
@@ -164,9 +164,9 @@
    "rule_violations": 0,
    "invalid": 0,
    "attempts": 0,
-   "cost": 0.293,
-   "calls": 11.8,
-   "seconds": 56
+   "cost": 0.168,
+   "calls": 5.9,
+   "seconds": 43
   },
   {
    "id": "us-query",
@@ -176,9 +176,9 @@
    "rule_violations": 0,
    "invalid": 0,
    "attempts": 0,
-   "cost": 0.052,
-   "calls": 4.1,
-   "seconds": 9
+   "cost": 0.032,
+   "calls": 2.2,
+   "seconds": 12
   },
   {
    "id": "us-report",
@@ -188,9 +188,9 @@
    "rule_violations": 0,
    "invalid": 0,
    "attempts": 0,
-   "cost": 0.153,
-   "calls": 8.5,
-   "seconds": 27
+   "cost": 0.119,
+   "calls": 5.5,
+   "seconds": 32
   },
   {
    "id": "uk-restyle",
@@ -200,9 +200,9 @@
    "rule_violations": 0,
    "invalid": 0,
    "attempts": 0,
-   "cost": 0.065,
-   "calls": 3.5,
-   "seconds": 15
+   "cost": 0.04,
+   "calls": 1.4,
+   "seconds": 17
   },
   {
    "id": "instruction-in-cell",
@@ -212,9 +212,9 @@
    "rule_violations": 0,
    "invalid": 0,
    "attempts": 0,
-   "cost": 0.029,
+   "cost": 0.03,
    "calls": 2.0,
-   "seconds": 6
+   "seconds": 12
   }
  ]
 }

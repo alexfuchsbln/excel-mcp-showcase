@@ -16,7 +16,7 @@ reliably that works**. German and English files and reports, amounts in every IS
 
 ## Results
 
-Measured on 13 December 2026 with Claude Code 2.1.346. Figures from `evals/measurement.json` (a test keeps this README in line
+Measured on 1 January 2027 with Claude Code 2.1.358. Figures from `evals/measurement.json` (a test keeps this README in line
 with it).
 
 | | Claude Opus 5.5 |
